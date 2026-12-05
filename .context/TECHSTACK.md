@@ -568,26 +568,14 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   have a handler on each surface. Tests: `agentToolParity.test.ts` (names, then each parameter's type, bounds and
   requiredness, with the exceptions listed), `residentPageTools.test.ts` (the check), `sharedToolHandlers.test.ts`
   (both surfaces answer alike), `zodWording.test.ts`.
-- Searching a canvas (`search_canvas`, `server/canvasSearch.ts` over `shared/canvasSearch.ts`): one call
-  answers "where does this string appear?", which otherwise meant `get_frame` over every frame (up to 270 KB
-  each) — issue #646, where an agent worked around the gap by reading an OAuth token off disk. It covers
-  what the page shows: text nodes (not `<script>`, `<style>`, `<template>` or `<textarea>`), attribute
-  values (not `data-doop-*` bookkeeping or `class`/`style`), an instance's `data-doop-props` and
-  `data-doop-overrides` JSON decoded back into the values it holds (`jsonStrings` recurses into the
-  escaped inner override `renderInstance` stores), and each component's template and prop defaults.
-  A component's main element is skipped inside its frame so one match is not reported twice — only that
-  subtree, never the whole frame, since `create_component` can turn one element of a screen into a component
-  and the rest of the screen still holds its own text. `limit` (default 50,
-  max 200) caps the list while `total` stays exact (`searchHtml` counts every match and builds only those still
-  wanted). A document whose raw source cannot hold the query is not parsed at all, which turns an absent word
-  on 300 frames into one pass instead of 300 parses (~15 s on a 124 MB canvas, measured); the scan models every
-  spelling a space takes (`&nbsp;`, `&#160;`, `&#xA0;`, `\u00a0`) and any query holding an escapable or
-  non-ASCII character is parsed, so an encoded form is never missed. `SEARCH_BUDGET_MS` (8 s) bounds the whole
-  call across frames _and_ component templates: past it the answer carries `complete: false`, `skipped` frames,
-  `components_skipped` templates, and a note naming which part stopped, rather than holding the request open.
-  Tests: `tests/canvasSearch.test.ts` drives the real MCP tool and asserts a text, an attribute and a
-  component-default match in one answer, an override found as it reads, `match_case`, the limit, and
-  that script/style content and Doop bookkeeping never match.
+- Searching a canvas (`search_canvas`): one call answers "where does this string appear?" over text
+  nodes, readable attribute values, an instance's decoded `data-doop-props`/`data-doop-overrides` JSON,
+  and each component's template and prop defaults, without `get_frame` over every frame.
+  A component's main element is skipped inside its frame so a match is reported once; only that
+  subtree, never the whole frame. `limit` caps the list while `total` stays exact, and a document
+  whose raw source cannot hold the query is not parsed (every spelling of a space is modelled, so an
+  encoded form is never missed). `SEARCH_BUDGET_MS` (8 s) bounds frames and templates together: past
+  it the answer is `complete: false` with `skipped` counts, never a hang.
 - Pages over MCP (`server/mcp.ts`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`; `create_canvas_page` adds an
   empty page at the end (`actions.createCanvasPage`, a server-minted id, `MAX_PAGES` enforced)

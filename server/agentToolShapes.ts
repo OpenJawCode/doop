@@ -44,14 +44,15 @@ export const TOOL_SHAPES = {
     approval_status: z.enum(['draft', 'ready_for_dev', 'needs_review']).optional(),
   },
   search_canvas: {
-    query: z
-      .string()
+    query: z.string().min(1).max(200).describe('Literal text to find, not a regular expression'),
+    match_case: z.boolean().optional().describe('Case-sensitive, default false'),
+    page_id: z.string().optional().describe('Only this page'),
+    limit: z
+      .number()
       .min(1)
       .max(200)
-      .describe('Literal text to find: a name, an email, a slug. Not a regular expression'),
-    match_case: z.boolean().optional().describe('Case-sensitive, default false'),
-    page_id: z.string().optional().describe('Only this page, when the canvas is large and you know where to look'),
-    limit: z.number().min(1).max(200).optional().describe('Matches to list, default 50; total is always exact'),
+      .optional()
+      .describe('Matches to list, default 50; total counts every match unless the search stopped early'),
   },
   update_canvas: {
     name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('The new canvas name'),

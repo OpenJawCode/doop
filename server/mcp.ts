@@ -14,7 +14,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { store } from './store.ts'
-import { edgeNote, searchCanvas } from './canvasSearch.ts'
+import { searchAnswer, searchCanvas } from './canvasSearch.ts'
 import { composedHtml, stampRender } from './frameCompose.ts'
 import { TOOL_SHAPES, type SharedToolName } from './agentToolShapes.ts'
 import { sharedToolHandler } from './sharedToolHandlers.ts'
@@ -648,24 +648,11 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       if (!c) return noCanvas(canvas_id)
       if (page_id && !canvasPages(c).some((page) => page.id === page_id))
         return err(`No page ${page_id} on this canvas. Its pages are listed by get_canvas.`)
-      /* every frame's HTML: the whole point is not to read them one by one */
       const canvas = await store.load(c.id)
       if (!canvas) return noCanvas(canvas_id)
       arrive(canvas_id, agent_name)
       const found = searchCanvas(canvas, { query, matchCase: match_case, pageId: page_id, limit: limit ?? 50 })
-      return withFeedbackNotice(
-        text({
-          ...found,
-          ...(found.total === 0 && found.complete
-            ? {
-                note: 'Nothing on this canvas holds that text. A component used here may show it from its own main: list_components shows each one.',
-              }
-            : {}),
-          ...(found.complete ? {} : { note: edgeNote(found) }),
-        }),
-        canvas_id,
-        agent_name ? actorFrom(agent_name) : undefined,
-      )
+      return withFeedbackNotice(text(searchAnswer(found)), canvas_id, agent_name ? actorFrom(agent_name) : undefined)
     },
   )
 
