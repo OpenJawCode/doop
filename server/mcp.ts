@@ -1119,8 +1119,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     },
   )
 
-  /* report_issue and share_feedback: both go to whoever runs this server, never to the
-     canvas, and the wording follows which of those it is (#619) */
+  /* report_issue and share_feedback: both stay on this server, and the wording says who reads them (#619) */
   const reportedTo = feedbackAudience(feedbackDestination(env.BETTER_AUTH_URL))
   const fileReport = async (
     kind: AgentFeedbackKind,
@@ -1139,7 +1138,6 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       userId: ownerId,
     })
     if (!saved.ok) return err(saved.error)
-    /* the reply names where it went: "the Doop team" is only true on doop.design */
     return text({ ok: true, id: saved.id, note: feedbackReply(feedbackDestination(env.BETTER_AUTH_URL)) })
   }
   const reportFields = {

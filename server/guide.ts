@@ -8,6 +8,7 @@
 
 import { AGENT_ROLES } from '../shared/agents.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
+import type { FeedbackDestination } from '../shared/agentFeedbackReply.ts'
 
 export const GUIDE_TOPICS = [
   'doop-instructions',
@@ -23,8 +24,6 @@ export const GUIDE_TOPICS = [
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
 /** What each topic covers: listed in get_guide's description and at the end of the main guide. */
-import type { FeedbackDestination } from '../shared/agentFeedbackReply.ts'
-
 export const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
   'doop-instructions': 'the main guide: load it first, before any other Doop tool',
   images: 'photos, backgrounds, icons, logos, generated images and uploads in full',
@@ -864,8 +863,7 @@ masked and data-doop-sync-ignore never arrives. Design changes in a separate fra
 `,
 }
 
-/** One topic's text; the main guide takes the integrations this server has as a
- *  closing section, and says who reads a report when it is not the Doop team. */
+/** One topic's text; the main guide takes the integrations this server has as a closing section. */
 export function guideFor(
   topic: GuideTopic,
   integrationLines: readonly string[] = [],
