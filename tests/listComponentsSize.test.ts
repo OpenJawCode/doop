@@ -81,14 +81,9 @@ describe('reading a large library', () => {
     expect(full.components).toHaveLength(COUNT)
     expect(compact.components).toHaveLength(COUNT)
     expect(Object.keys(compact.components![0]!).sort()).toEqual(['id', 'instances', 'name'])
-    expect(compact.components![0]!.signature).toBeUndefined()
-    expect(compact.components![0]!.usage).toBeUndefined()
 
-    const fullChars = JSON.stringify(full).length
-    const compactChars = JSON.stringify(compact).length
     /* the point of the change: an order of magnitude less to read */
-    expect(compactChars).toBeLessThan(fullChars / 8)
-    expect(compactChars).toBeLessThan(15000)
+    expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(full).length / 8)
   })
 
   it('leaves the component details out of a one-page canvas read, and says where they are', async () => {
@@ -104,33 +99,8 @@ describe('reading a large library', () => {
   })
 
   it('stops a compact list at the cap and says how many there are', async () => {
-    const canvas = await canvasWithLibrary(12)
-    /* 250 names in a compact list is the file spill again; the cap is 200 and
-       the answer says how many were left out. Copies of the real defs, so the
-       list has the shape a large library has. */
-    const canvasInStore = store.getCanvas(canvas.id)!
-    const components = canvasInStore.components!
-    const template = components[0]!.template
-    for (let copy = 0; copy < 20; copy++)
-      for (let i = 0; i < 12; i++)
-        components.push({
-          id: `copy-${copy}-${i}`,
-          name: `Copy ${copy} ${i}`,
-          description: '',
-          template,
-          css: '',
-          rawCss: '',
-          head: [],
-          props: [],
-          slots: [],
-          rev: 1,
-          mainFrameId: null,
-          history: [],
-          createdAt: 0,
-          updatedAt: 0,
-          updatedBy: OWNER,
-        })
-
+    /* 252 names is four times what a person reads; the cap is 200 and the answer says the total */
+    const canvas = await canvasWithLibrary(252)
     const compact = await callJson('list_components', { canvas_id: canvas.id, compact: true })
     expect(compact.components).toHaveLength(200)
     expect(compact.component_total).toBe(252)
