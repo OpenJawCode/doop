@@ -30,6 +30,17 @@ describe('withEntry', () => {
     expect(withEntry(once, ['mcpServers', 'doop'], { url: 'new' })).toEqual({ mcpServers: { doop: { url: 'new' } } })
   })
 
+  it('replaces an entry whose transport changed instead of leaving both', () => {
+    /* a client that had Doop as a stdio server must not end up with command and
+       url in the same entry: that configures a process and a URL at once */
+    const stdio = { command: 'npx', args: ['-y', 'doop-mcp'] }
+    const once = withEntry({ mcpServers: { doop: stdio } }, ['mcpServers', 'doop'], {
+      type: 'http',
+      url: 'https://doop.design/mcp',
+    })
+    expect(once).toEqual({ mcpServers: { doop: { type: 'http', url: 'https://doop.design/mcp' } } })
+  })
+
   it('leaves the input untouched', () => {
     const before = { mcpServers: {} }
     withEntry(before, ['mcpServers', 'doop'], doop)

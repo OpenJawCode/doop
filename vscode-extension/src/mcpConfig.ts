@@ -10,7 +10,10 @@ import { dirname } from 'node:path'
 
 export const SERVER_NAME = 'doop'
 
-/** A copy of `config` with `entry` at `path`; siblings at every level survive. */
+/** A copy of `config` with `entry` at `path`; siblings at every level survive.
+ *  The entry itself is replaced, not merged: an agent that had Doop as a stdio
+ *  server keeps `command`/`args` beside the new `url` if the old object is
+ *  merged in, and that entry configures both a process and a URL. */
 export function withEntry(
   config: Record<string, unknown>,
   path: readonly string[],
@@ -18,7 +21,7 @@ export function withEntry(
 ): Record<string, unknown> {
   const [head, ...rest] = path
   if (!head) throw new Error('an entry needs a key to sit under')
-  if (rest.length === 0) return { ...config, [head]: { ...(isBranch(config[head]) ? config[head] : {}), ...entry } }
+  if (rest.length === 0) return { ...config, [head]: entry }
   return { ...config, [head]: withEntry(isBranch(config[head]) ? config[head] : {}, rest, entry) }
 }
 
