@@ -42,5 +42,5 @@ export function feedbackAudience(destination: FeedbackDestination): string {
 export function feedbackReply(destination: FeedbackDestination): string {
   return destination === 'doop-team'
     ? 'Thanks — the Doop team reads these. Carry on with your task.'
-    : "Saved for this server's admins under Admin → Agent feedback — it stays on this server, so do not tell the user it was reported to Doop. Carry on with your task."
+    : "Saved for this server's admins under Admin → Agent feedback. It does not go to the Doop team — do not tell the user it was reported to Doop. Carry on with your task."
 }

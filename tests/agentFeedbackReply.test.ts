@@ -42,7 +42,7 @@ describe('feedbackReply', () => {
   it('names the real destination, and forbids the false claim, on an instance', () => {
     const reply = feedbackReply('instance')
     expect(reply).toMatch(/Admin → Agent feedback/)
-    expect(reply).toMatch(/stays on this server/)
+    expect(reply).toMatch(/It does not go to the Doop team/)
     expect(reply).toMatch(/do not tell the user it was reported to Doop/)
     expect(reply).not.toMatch(/the Doop team reads these/)
   })
