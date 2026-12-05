@@ -2,11 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { feedbackAudience, feedbackDestination, feedbackReply } from '../shared/agentFeedbackReply.ts'
 import { guideFor } from '../server/guide.ts'
 
-/* report_issue and share_feedback store the report in this instance's own
-   table, read by this instance's admins. Saying "the Doop team reads these" on
-   a self-hosted or local server is a lie an agent repeats to its user, and the
-   problem never reaches anyone who could fix it (#619). */
-
 describe('feedbackDestination', () => {
   it('is the hosted team only on the hosted origins', () => {
     expect(feedbackDestination('https://doop.design')).toBe('doop-team')
@@ -35,7 +30,6 @@ describe('feedbackReply', () => {
   it('promises the Doop team on the hosted service', () => {
     const reply = feedbackReply('doop-team')
     expect(reply).toMatch(/Doop team reads these/)
-    /* the old wording, which agents then repeated to users */
     expect(reply).toBe('Thanks — the Doop team reads these. Carry on with your task.')
   })
 
