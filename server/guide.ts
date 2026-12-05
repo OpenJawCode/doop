@@ -23,6 +23,8 @@ export const GUIDE_TOPICS = [
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
 /** What each topic covers: listed in get_guide's description and at the end of the main guide. */
+import type { FeedbackDestination } from '../shared/agentFeedbackReply.ts'
+
 export const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
   'doop-instructions': 'the main guide: load it first, before any other Doop tool',
   images: 'photos, backgrounds, icons, logos, generated images and uploads in full',
@@ -862,9 +864,21 @@ masked and data-doop-sync-ignore never arrives. Design changes in a separate fra
 `,
 }
 
-/** One topic's text; the main guide takes the integrations this server has as a closing section. */
-export function guideFor(topic: GuideTopic, integrationLines: readonly string[] = []): string {
+/** One topic's text; the main guide takes the integrations this server has as a
+ *  closing section, and says who reads a report when it is not the Doop team. */
+export function guideFor(
+  topic: GuideTopic,
+  integrationLines: readonly string[] = [],
+  reportDestination: FeedbackDestination = 'doop-team',
+): string {
   if (topic !== 'doop-instructions') return TOPIC_TEXT[topic]
-  if (!integrationLines.length) return DOOP_GUIDE
-  return `${DOOP_GUIDE}\n## Integrations on this server\n\n${integrationLines.join('\n')}\n`
+  const body =
+    reportDestination === 'doop-team'
+      ? DOOP_GUIDE
+      : DOOP_GUIDE.replace(
+          'Two tools reach the Doop team, never the humans on the canvas, and change no canvas:',
+          "Two tools record a report for this server's admins (Admin → Agent feedback), never the humans on the canvas, and change no canvas. They do not reach the Doop team's own queue — tell the user that, and raise a Doop problem with whoever runs this server:",
+        )
+  if (!integrationLines.length) return body
+  return `${body}\n## Integrations on this server\n\n${integrationLines.join('\n')}\n`
 }
