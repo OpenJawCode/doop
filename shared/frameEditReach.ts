@@ -1,32 +1,14 @@
 /**
- * Whether an `edit_frame_html` find/replace can change how a frame looks, and
- * so whether the agent is asked to screenshot it afterwards.
- *
- * Screenshotting every edit is the guidance, but the nudge that demands it is
- * not free: on a canvas-wide rename an agent made ~45 edits that only swapped
- * a name or a slug, got 45 identical instructions to review fit and contrast,
- * and learned to skip them (#648). The nudge earns its tokens only when the
- * edit could have changed the rendering.
- *
- * Most of that is visible in the strings — a tag, a `style=` attribute, a CSS
- * declaration. The case strings cannot answer on their own is a bare value:
- * `#111` → `#c00` is a colour change inside `color:#111` and a copy edit
- * inside a paragraph. So when the frame's document is passed in, where the text
- * sits decides: inside a `<style>` block or a `style` attribute, a value is
- * styling even without a property name beside it. The document is read after
- * the edit, when the new text is the one in the frame, so a find that matched
- * a different byte form (entities, pasted markup) does not lose its context.
+ * Whether an `edit_frame_html` find/replace can change how a frame looks, and so whether the
+ * agent is asked to screenshot it (#648). The strings usually say so — a tag, a `style=`
+ * attribute, a declaration — but a bare value (`#111` → `#c00`) is styling inside CSS and copy
+ * inside a paragraph, so the frame's document decides by where the value sits.
  */
-
-/** How much the edit can change what the frame looks like. */
 export type EditReach = 'visual' | 'text'
 
-/** Tags, and anything else that changes the document's structure. */
 const MARKUP = /[<>]/
-/** An attribute whose change restyles the element or the page. */
 const STYLE_ATTRIBUTE = /\b(?:style|class|id)\s*=/
-/** A declaration, which needs a property name AND its colon: `Top stories` is
- *  prose, `top: 0` is styling. */
+/** A declaration needs a property name AND its colon: `Top stories` is prose, `top: 0` styling. */
 const CSS_DECLARATION =
   /\b(?:color|background|border|outline|box-shadow|text-shadow|font|line-height|letter-spacing|text-align|text-decoration|opacity|display|position|inset|top|right|bottom|left|z-index|width|height|min|max|margin|padding|gap|flex|grid|transform|transition|animation|overflow|cursor|fill|stroke|content|filter|backdrop|aspect-ratio|scale|rotate|translate)\s*:/i
 /** `margin-inline-start: 0`, and other property names the spec grows. */
@@ -53,9 +35,6 @@ function insideStyleAttribute(html: string, index: number): boolean {
   return false
 }
 
-/** `visual` when either side of the edit carries markup, a style/class
- *  attribute or CSS, or when the match sits inside CSS in `htmlBefore`; `text`
- *  when the edit is a value shown in the document. */
 export function editReach(find: string, replace: string, htmlAfter?: string): EditReach {
   for (const side of [find, replace]) {
     if (
