@@ -4,7 +4,7 @@ import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { isAgentsTask } from '../shared/agentIdentity.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from './store.ts'
-import { edgeNote, searchCanvas } from './canvasSearch.ts'
+import { searchAnswer, searchCanvas } from './canvasSearch.ts'
 import { wholeDocument } from './frameCompose.ts'
 import { layerExport } from './layerExport.ts'
 import { fontsForCanvas } from './fonts.ts'
@@ -2129,17 +2129,7 @@ async function runResidentTool(
           return fail(`No page ${pageId} on this canvas. Its pages are listed by get_canvas.`)
         const limit = Math.max(1, Math.min(Number(raw.limit) || 50, 200))
         const found = searchCanvas(canvas, { query, matchCase: raw.match_case === true, pageId, limit })
-        return ok(
-          JSON.stringify({
-            ...found,
-            ...(found.total === 0 && found.complete
-              ? {
-                  note: 'Nothing on this canvas holds that text. A component used here may show it from its own main: list_components shows each one.',
-                }
-              : {}),
-            ...(found.complete ? {} : { note: edgeNote(found) }),
-          }),
-        )
+        return ok(JSON.stringify(searchAnswer(found)))
       }
       case 'get_frame_html': {
         const f = readableFrame(input.frame_id)
