@@ -156,9 +156,7 @@ function inferredNote(names: string[]): string {
   return ` Props inferred from the markup: ${names.join(', ')}. To name one yourself, write data-doop-prop on its element (now: update_component with find + replace on the template, before instances set it); pass props to give one a type or description.`
 }
 
-/** A compact list is for knowing what exists; past this many names the answer is
- *  the same file spill the full catalog caused, so it stops and says how many
- *  there are and how to narrow. */
+/** Compact lists stop here: more names is the file spill they exist to avoid (#616). */
 const COMPACT_LIST_CAP = 200
 
 export const COMPONENT_TOOLS: ComponentTool[] = [
@@ -180,55 +178,50 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     },
     run({ query, libraries, compact }, { canvas, readableCanvases }) {
       const wanted = typeof query === 'string' ? query.toLowerCase() : ''
-      const matches = (def: ComponentDef) =>
-        !wanted || def.name.toLowerCase().includes(wanted) || def.description.toLowerCase().includes(wanted)
+      const matches = (name: string, description = '') =>
+        !wanted || name.toLowerCase().includes(wanted) || description.toLowerCase().includes(wanted)
       const usage = usageByComponent(canvas)
-      const found = activeComponents(canvas.components).filter(matches)
+      const found = activeComponents(canvas.components).filter((def) => matches(def.name, def.description))
       const components = compact
         ? found.slice(0, COMPACT_LIST_CAP).map((def) => compactCatalogEntry(def, usage.get(def.id)))
         : catalog(canvas, found, usage)
-      const matchesEntry = (entry: { name: string; description?: string }) =>
-        !wanted || entry.name.toLowerCase().includes(wanted) || (entry.description ?? '').toLowerCase().includes(wanted)
-      /* a library's list is a set of names too: a published library of 500
-         long names is the same spill the cap exists for, whether or not the
-         canvas's own list is compact */
-      let sharedShown = 0
-      const sharedAll = libraryCatalog(canvas)
-        .map((library) => ({
-          ...library,
-          components: compact
-            ? library.components.filter(matchesEntry).map((entry) => entry.name)
-            : library.components.filter(matchesEntry),
-        }))
-        .filter((library) => library.components.length)
-      const shared = sharedAll
+
+      /* a published library spills the same way, so it gets its own cap and reports the total */
+      let budget = COMPACT_LIST_CAP
+      let publishedTotal = 0
+      const shared = libraryCatalog(canvas)
         .map((library) => {
-          const room = Math.max(0, COMPACT_LIST_CAP - sharedShown)
-          const kept = library.components.slice(0, room)
-          sharedShown += kept.length
-          return {
-            ...library,
-            components: kept,
-            ...(kept.length < library.components.length ? { component_total: library.components.length } : {}),
-          }
+          const entries = library.components.filter((entry) => matches(entry.name, entry.description))
+          publishedTotal += entries.length
+          const all = compact ? entries.map((entry) => entry.name) : entries
+          const kept = all.slice(0, budget)
+          budget -= kept.length
+          return { ...library, components: kept, ...(kept.length < all.length ? { component_total: all.length } : {}) }
         })
         .filter((library) => library.components.length)
-      const sharedTotal = sharedAll.reduce((sum, library) => sum + library.components.length, 0)
-      /* a compact list is a map, not the catalog: names past the cap are the
-         same spill the full list caused, so it says how many and how to narrow */
+      const sharedShown = COMPACT_LIST_CAP - budget
       const capped = compact && found.length > COMPACT_LIST_CAP
+      const note = capped
+        ? `Showing ${COMPACT_LIST_CAP} of ${found.length} components. Narrow with query, or read one with get_component.`
+        : sharedShown < publishedTotal
+          ? `Showing ${sharedShown} of ${publishedTotal} published components. Narrow with query.`
+          : components.length || shared.length
+            ? undefined
+            : 'No components match. If a block repeats, make it one with create_component.'
       return {
         data: {
           components,
           ...(shared.length ? { workspace_libraries: shared } : {}),
           ...(capped ? { component_total: found.length } : {}),
-          ...(sharedTotal > sharedShown ? { workspace_library_total: sharedTotal } : {}),
+          ...(sharedShown < publishedTotal ? { workspace_library_total: publishedTotal } : {}),
           ...(libraries
             ? {
                 libraries: readableCanvases()
                   .filter((other) => other.id !== canvas.id && activeComponents(other.components).length)
                   .map((other) => {
-                    const entries = activeComponents(other.components).filter(matches)
+                    const entries = activeComponents(other.components).filter((def) =>
+                      matches(def.name, def.description),
+                    )
                     return {
                       canvas_id: other.id,
                       canvas_name: other.name,
@@ -237,21 +230,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
                   }),
               }
             : {}),
-          ...(capped
-            ? {
-                note: `Showing ${COMPACT_LIST_CAP} of ${found.length} components. Narrow with query, or read one with get_component.`,
-              }
-            : {}),
-          ...(sharedTotal > sharedShown
-            ? {
-                note: `Showing ${sharedShown} of ${sharedTotal} published components. Narrow with query.`,
-              }
-            : {}),
-          ...(components.length || shared.length
-            ? {}
-            : {
-                note: 'No components match. If a block repeats, make it one with create_component.',
-              }),
+          ...(note ? { note } : {}),
         },
       }
     },

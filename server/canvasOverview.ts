@@ -174,8 +174,7 @@ export async function canvasOverview(
               'deletedComponents lists components that were deleted while instances of them remain: those instances keep their look, follow nothing and read back as full markup. Leave them as they are unless asked; restore_component brings one back.',
             ]
           : []),
-        /* one page's frames say nothing about the library's props, and listing
-           them in full was ~245k characters on a 131-component canvas (#616) */
+        /* one page's frames do not need the library's props, which was ~245k characters on a 131-component canvas (#616) */
         ...(page_id && activeComponents(c.components).length
           ? [
               'components is names and instance counts when you read one page: call list_components for each one’s props, usage and description, or get_component for one in full.',
