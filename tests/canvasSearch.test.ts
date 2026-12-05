@@ -17,7 +17,7 @@ import { buildMcpServer } from '../server/mcp.ts'
 import { store } from '../server/store.ts'
 import * as propagation from '../server/propagation.ts'
 import { searchHtml } from '../shared/canvasSearch.ts'
-import { searchCanvas, SEARCH_BUDGET_MS } from '../server/canvasSearch.ts'
+import { edgeNote, searchCanvas, SEARCH_BUDGET_MS } from '../server/canvasSearch.ts'
 import type { Canvas } from '../shared/types.ts'
 
 const OWNER = 'owner-1'
@@ -92,7 +92,9 @@ describe('search_canvas', () => {
     })
 
     const found = await search(canvas.id, { query: 'Jane Doe' })
-    expect(found.searched.frames).toBe(2)
+    /* two frames the test wrote, plus the component's own main frame: only its
+       main element is skipped, not everything else the frame holds */
+    expect(found.searched.frames).toBe(3)
     expect(found.searched.components).toBe(1)
 
     const kinds = new Set(found.matches.map((match) => match.kind))
@@ -180,6 +182,138 @@ describe('search_canvas', () => {
     const found = await search(canvas.id, { query: 'Jane Doe' })
     expect(found.total).toBe(0)
     expect(found.note).toMatch(/Nothing on this canvas holds that text/)
+  })
+})
+
+describe('the review findings on #809', () => {
+  it('finds a value stored with a non-breaking space, entity or literal', async () => {
+    const canvas = store.createCanvas('Canvas', OWNER)
+    await callJson('create_frame', {
+      canvas_id: canvas.id,
+      name: 'Entity',
+      html: PAGE('<p>Ada&nbsp;Lovelace</p><p>Ada\u00a0Lovelace</p>'),
+    })
+    /* a query with none of the escape characters must still reach both forms */
+    expect((await search(canvas.id, { query: 'Ada Lovelace' })).total).toBe(2)
+  })
+
+  it('never skips a document that only holds the query encoded', () => {
+    const one = (html: string) => searchHtml(`<body>${html}</body>`, 'Ada Lovelace').count
+    expect(one('Ada&nbsp;Lovelace')).toBe(1)
+    expect(one('Ada&#160;Lovelace')).toBe(1)
+    expect(one('Ada&#xA0;Lovelace')).toBe(1)
+    expect(one('Ada\u00a0Lovelace')).toBe(1)
+    expect(one('AdaLovelace')).toBe(0)
+    /* a tab or newline in the query may be stored as an entity: parsed, not scanned */
+    expect(searchHtml('<body><p>a\tb</p></body>', 'a\tb').count).toBe(1)
+    expect(searchHtml('<body><p>a&#9;b</p></body>', 'a\tb').count).toBe(1)
+  })
+
+  it('still searches the rest of a frame that hosts a component main', async () => {
+    const canvas = store.createCanvas('Canvas', OWNER)
+    const made = await callJson('create_component', {
+      canvas_id: canvas.id,
+      name: 'Badge',
+      html: '<div class="badge">New</div>',
+    })
+    const mainFrameId = made.main_frame_id as string | undefined
+    expect(mainFrameId).toBeDefined()
+    /* other content lands in the same frame after the main was made: a screen
+       turned partly into a component still holds the rest of its text */
+    const frame = store.getFrame(mainFrameId!)!
+    await callJson('edit_frame_html', {
+      frame_id: frame.id,
+      old_str: '</body>',
+      new_str: '<p>Ada elsewhere</p></body>',
+    })
+
+    const found = await search(canvas.id, { query: 'Ada' })
+    expect(found.total).toBe(1)
+    expect(found.matches[0]?.frame_id).toBe(frame.id)
+    /* and the main's own text is reported once, as the template */
+    expect(
+      (await search(canvas.id, { query: 'New' })).matches.filter((m) => m.kind === 'component_default').length,
+    ).toBe(1)
+  })
+
+  it('names the field a prop lives under instead of dropping it', async () => {
+    const canvas = store.createCanvas('Canvas', OWNER)
+    const made = await callJson('create_component', {
+      canvas_id: canvas.id,
+      name: 'Avatar',
+      /* the props must be bound to a part, or the engine records neither */
+      html: '<div class="a" data-doop-part="card"><span data-doop-part="s" data-doop-prop="status">x</span><span data-doop-part="p" data-doop-prop="avatar">y</span></div>',
+      props: [
+        { name: 'status', type: 'text' },
+        { name: 'avatar', type: 'text' },
+      ],
+    })
+    const id = (made.component as { id: string }).id
+    await callJson('create_frame', {
+      canvas_id: canvas.id,
+      name: 'Header',
+      html: PAGE(`<doop-use component="${id}" status="Away" avatar="calm"></doop-use>`),
+    })
+    /* `status` and `avatar` are six letters: a rule that drops segments by
+       their shape erases exactly these and hands back an empty field */
+    expect((await search(canvas.id, { query: 'Away' })).matches[0]?.field).toBe('status')
+    expect((await search(canvas.id, { query: 'calm' })).matches[0]?.field).toBe('avatar')
+  })
+
+  it('reads a nested override as the attribute it sets, not its part key', () => {
+    /* the shape a prop set on an instance takes in storage: its part key, an
+       `attrs` record, and the attribute the value really belongs to */
+    const html = `<div data-doop-instance="abc" data-doop-overrides='{"kypo":{"attrs":{"data-doop-props":"{\\"status\\":\\"Away\\"}"}}}'></div>`
+    const hits = searchHtml(html, 'Away').matches
+    expect(hits).toHaveLength(1)
+    expect(hits[0]?.field).toBe('status')
+    /* a part key with an ordinary attribute override keeps the attribute */
+    const part = `<div data-doop-instance="abc" data-doop-overrides='{"hero":{"attrs":{"title":"Away"}}}'></div>`
+    expect(searchHtml(part, 'Away').matches[0]?.field).toBe('title')
+  })
+
+  it('says how many component templates it read when it stops early', () => {
+    const frame = (id: string) => ({
+      id,
+      name: id,
+      pageId: 'p',
+      x: 0,
+      y: 0,
+      width: 1,
+      height: 1,
+      html: PAGE('<p>Nothing</p>'),
+    })
+    const def = (id: string) => ({
+      id,
+      name: id,
+      status: 'active',
+      template: PAGE('<p>Ada</p>'),
+      props: [],
+      mainFrameId: null,
+    })
+    const canvas = {
+      id: 'c1',
+      name: 'Big',
+      pages: [{ id: 'p', name: 'Page 1' }],
+      frames: [frame('f1')],
+      components: [def('d1'), def('d2'), def('d3')],
+    } as unknown as Canvas
+
+    /* the frame reads; the first component's template starts; the budget is
+       spent inside the second one */
+    const now = Date.now()
+    let calls = 0
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => (calls++ < 3 ? now : now + SEARCH_BUDGET_MS + 1))
+    try {
+      const found = searchCanvas(canvas, { query: 'Ada' })
+      expect(found.complete).toBe(false)
+      expect(found.searched.frames).toBe(1)
+      expect(found.components_skipped).toBeGreaterThan(0)
+      expect(found.searched.components + found.components_skipped).toBe(3)
+      expect(edgeNote(found)).toMatch(/component templates were searched/)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 
