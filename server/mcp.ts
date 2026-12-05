@@ -15,7 +15,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { store } from './store.ts'
-import { searchCanvas } from './canvasSearch.ts'
+import { edgeNote, searchCanvas } from './canvasSearch.ts'
 import { composedHtml, stampRender } from './frameCompose.ts'
 import { TOOL_SHAPES, type SharedToolName } from './agentToolShapes.ts'
 import { sharedToolHandler } from './sharedToolHandlers.ts'
@@ -669,13 +669,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
                 note: 'Nothing on this canvas holds that text. A component used here may show it from its own main: list_components shows each one.',
               }
             : {}),
-          ...(found.complete
-            ? {}
-            : {
-                note: `This canvas is larger than one call can read: only ${found.searched.frames} of ${
-                  found.searched.frames + found.skipped
-                } frames were searched, so the total is a minimum and a match may be on a frame not read. Narrow the search with page_id.`,
-              }),
+          ...(found.complete ? {} : { note: edgeNote(found) }),
         }),
         canvas_id,
         agent_name ? actorFrom(agent_name) : undefined,

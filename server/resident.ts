@@ -4,7 +4,7 @@ import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { isAgentsTask } from '../shared/agentIdentity.ts'
 import type Anthropic from '@anthropic-ai/sdk'
 import { store } from './store.ts'
-import { searchCanvas } from './canvasSearch.ts'
+import { edgeNote, searchCanvas } from './canvasSearch.ts'
 import { wholeDocument } from './frameCompose.ts'
 import { layerExport } from './layerExport.ts'
 import { fontsForCanvas } from './fonts.ts'
@@ -2118,8 +2118,10 @@ async function runResidentTool(
       }
       case 'search_canvas': {
         const raw = block.input as { query?: unknown; match_case?: unknown; page_id?: unknown; limit?: unknown }
-        const query = typeof raw.query === 'string' ? raw.query.trim() : ''
-        if (!query) return fail('search_canvas needs a query')
+        /* the query is literal: trimming it would search different text than
+           MCP does for the same call */
+        const query = typeof raw.query === 'string' ? raw.query : ''
+        if (!query.trim()) return fail('search_canvas needs a query')
         const canvas = await store.load(canvasId)
         if (!canvas) return fail('canvas not found')
         const pageId = typeof raw.page_id === 'string' && raw.page_id.trim() ? raw.page_id.trim() : undefined
@@ -2135,13 +2137,7 @@ async function runResidentTool(
                   note: 'Nothing on this canvas holds that text. A component used here may show it from its own main: list_components shows each one.',
                 }
               : {}),
-            ...(found.complete
-              ? {}
-              : {
-                  note: `This canvas is larger than one call can read: ${found.searched.frames} of ${
-                    found.searched.frames + found.skipped
-                  } frames were searched, so the total is a minimum and a match may be on a frame not read. Narrow the search with page_id.`,
-                }),
+            ...(found.complete ? {} : { note: edgeNote(found) }),
           }),
         )
       }

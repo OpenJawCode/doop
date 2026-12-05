@@ -46,9 +46,23 @@ const CONTEXT = 30
  *  expression rather than by lower-casing both sides: lower-casing can change
  *  a string's length (İ becomes i plus a dot), which would shift every offset
  *  after it. */
+const escapePattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** A non-breaking space reads as a space here: a person searching for
+ *  `Ada Lovelace` means the value written `Ada&nbsp;Lovelace` too. One character
+ *  for one, so offsets into the original stay valid. */
+const plainSpace = (value: string) => value.replace(/\u00a0/g, ' ')
+
+/** Whether `value` holds `query`, read the same way as a full search reads it:
+ *  a non-breaking space is a space. */
+export function holdsQuery(value: string, query: string, matchCase: boolean): boolean {
+  const pattern = new RegExp(escapePattern(plainSpace(query)), matchCase ? 'u' : 'iu')
+  return pattern.test(plainSpace(value))
+}
+
 function offsetsIn(value: string, query: string, matchCase: boolean): number[] {
-  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), matchCase ? 'gu' : 'giu')
-  return [...value.matchAll(pattern)].map((match) => match.index ?? 0)
+  const pattern = new RegExp(escapePattern(plainSpace(query)), matchCase ? 'gu' : 'giu')
+  return [...plainSpace(value).matchAll(pattern)].map((match) => match.index ?? 0)
 }
 
 /** The match with `CONTEXT` characters either side, marked with «». */
@@ -89,19 +103,77 @@ function jsonStrings(value: unknown, path: string[] = []): [string, string][] {
   return []
 }
 
-/** The stored form nests an override under the element's own id and an `attrs`
- *  record, so the path is trimmed back to what a person named: `parts.name.value`,
- *  not `ltpw.attrs.data-doop-overrides.parts.name.value`. */
+/**
+ * The field a decoded value lives under, as a person would name it.
+ *
+ * A stored value is nested in wrappers that are not part of its name: the
+ * `parts` record, and — for an attribute override on the instance's root — a
+ * part key paired with an `attrs` record, which holds the real attribute name
+ * one level down (`kypo.attrs.data-doop-props`). What is left is `status`: the
+ * prop a person set. Dropping a segment by its shape would erase real props
+ * (`status`, `avatar` are six letters), so only the wrappers go, at the
+ * positions they appear.
+ */
 function readablePath(path: string): string {
-  return path
-    .split('.')
-    .filter((part) => part && part !== 'attrs' && !part.startsWith(DOOP_PREFIX) && !/^[a-z0-9]{6}$/.test(part))
-    .join('.')
+  const segments = path.split('.').filter(Boolean)
+  const kept: string[] = []
+  for (const [i, segment] of segments.entries()) {
+    if (segment === 'parts') continue
+    /* a part key followed by its `attrs` record: neither is the field's name */
+    if (segment === 'attrs') {
+      kept.pop()
+      continue
+    }
+    if (segment.startsWith(DOOP_PREFIX)) {
+      /* `data-doop-props` holds the instance's own prop record: the field is
+         one level further in, and the wrapper is not part of it */
+      const rest = segments.slice(i + 1)
+      if (rest.length) return rest.join('.')
+      continue
+    }
+    kept.push(segment)
+  }
+  return kept.join('.')
 }
 
-/** Whether the source holds `query` at all, compared as the parsed read does. */
-function rawHolds(html: string, query: string, matchCase: boolean): boolean {
-  return (matchCase ? html : html.toLowerCase()).includes(matchCase ? query : query.toLowerCase())
+/** Characters escaping can turn into an entity, and the ones a serializer
+ *  escapes: a query holding one may sit in the source in another form. */
+const ESCAPABLE = /[&<>"']/
+
+/** A query character outside printable ASCII: any of them may be held as an
+ *  entity (`&eacute;`) or a JSON `\u` escape, and whitespace other than a
+ *  plain space as `&#9;` or `&#10;`. Such a query is always parsed. */
+const UNPLAIN = /[^\x20-\x7e]/
+
+/** What may stand between two words of the query in the source: whitespace,
+ *  and the entity spellings of a space. `\\s` already covers the literal
+ *  characters, the non-breaking one included. */
+const WORD_GAP = '(?:\\s|&nbsp;|&#0*160;|&#[xX]0*a0;|&#0*32;|&#[xX]0*20;|\\\\u00[aA]0)+'
+
+/**
+ * Whether the raw source could hold `query`, cheaply enough to skip parsing a
+ * document it cannot hold.
+ *
+ * An absent word across 300 frames of 414 KB is ~15 s of parse5 work against
+ * ~100 ms of scanning, which is the whole reason this exists. It may only ever
+ * say "no" when no reading of the document could match, so anything the
+ * serializer might have rewritten — an escapable character, a non-ASCII one, a
+ * tab or newline — makes it answer yes and the document gets parsed. Spaces are
+ * the gap it models, because `&nbsp;` is how a non-breaking one is stored and
+ * both read as a space; every spelling of one is in WORD_GAP.
+ *
+ * The escape this cannot see is a `\\u`-escaped JSON string, which nothing here
+ * writes: JSON.stringify escapes no printable ASCII, so an instance's own prop
+ * values sit in the source as themselves.
+ */
+function rawMayHold(html: string, query: string, matchCase: boolean): boolean {
+  if (ESCAPABLE.test(query) || UNPLAIN.test(query)) return true
+  /* leading or trailing space: the words are not the whole of the value */
+  if (query !== query.trim()) return true
+  const words = query.split(/ +/).filter(Boolean)
+  if (!words.length) return true
+  const pattern = new RegExp(words.map(escapePattern).join(WORD_GAP), matchCase ? 'u' : 'iu')
+  return pattern.test(html)
 }
 
 function attrOf(el: Element, name: string): string | undefined {
@@ -121,6 +193,9 @@ export interface SearchOptions {
   /** Matches to build; the count is exact regardless, so a canvas holding the
    *  word in every cell does not build a million snippets to throw away. */
   limit?: number
+  /** Elements not to read or descend into, so a component's main is not
+   *  reported a second time as frame content (its template is searched once). */
+  skip?: (el: Element) => boolean
   /** Epoch ms after which the walk stops early, `complete` false. Counting a
    *  match means parsing the document, which on a 124 MB canvas is ~15 s
    *  against a few hundred ms for a normal one: a caller gets a bounded
@@ -144,12 +219,8 @@ export function searchHtml(html: string, query: string, options: SearchOptions =
   const matchCase = options.matchCase === true
   const limit = options.limit ?? Infinity
 
-  /* A document that cannot hold the text is not parsed. Parsing a 270 KB frame
-     costs tens of milliseconds, and a search over hundreds of them would spend
-     minutes proving absent words absent, while this scan is linear. Only an
-     escaping character in the query can hide a match from it: HTML escaping
-     adds `&`, `<`, `>` and quotes, never the letters of the words searched. */
-  if (!/[&<>"']/.test(query) && !rawHolds(html, query, matchCase)) return { matches: [], count: 0, complete: true }
+  /* A document that cannot hold the text is not parsed: see rawMayHold. */
+  if (!rawMayHold(html, query, matchCase)) return { matches: [], count: 0, complete: true }
 
   const out: CanvasMatch[] = []
   let count = 0
@@ -172,6 +243,7 @@ export function searchHtml(html: string, query: string, options: SearchOptions =
     if ('tagName' in node) {
       const el = node as Element
       if (SKIPPED.has(el.tagName)) continue
+      if (options.skip?.(el)) continue
 
       for (const attr of el.attrs) {
         if (attr.name.startsWith(DOOP_PREFIX) || STYLE_ATTRS.has(attr.name)) continue
