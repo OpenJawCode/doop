@@ -186,10 +186,14 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       const found = activeComponents(canvas.components).filter(matches)
       const components = compact
         ? found.slice(0, COMPACT_LIST_CAP).map((def) => compactCatalogEntry(def, usage.get(def.id)))
-        : catalog(canvas, found)
+        : catalog(canvas, found, usage)
       const matchesEntry = (entry: { name: string; description?: string }) =>
         !wanted || entry.name.toLowerCase().includes(wanted) || (entry.description ?? '').toLowerCase().includes(wanted)
-      const shared = libraryCatalog(canvas)
+      /* a library's list is a set of names too: a published library of 500
+         long names is the same spill the cap exists for, whether or not the
+         canvas's own list is compact */
+      let sharedShown = 0
+      const sharedAll = libraryCatalog(canvas)
         .map((library) => ({
           ...library,
           components: compact
@@ -197,6 +201,19 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
             : library.components.filter(matchesEntry),
         }))
         .filter((library) => library.components.length)
+      const shared = sharedAll
+        .map((library) => {
+          const room = Math.max(0, COMPACT_LIST_CAP - sharedShown)
+          const kept = library.components.slice(0, room)
+          sharedShown += kept.length
+          return {
+            ...library,
+            components: kept,
+            ...(kept.length < library.components.length ? { component_total: library.components.length } : {}),
+          }
+        })
+        .filter((library) => library.components.length)
+      const sharedTotal = sharedAll.reduce((sum, library) => sum + library.components.length, 0)
       /* a compact list is a map, not the catalog: names past the cap are the
          same spill the full list caused, so it says how many and how to narrow */
       const capped = compact && found.length > COMPACT_LIST_CAP
@@ -205,6 +222,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
           components,
           ...(shared.length ? { workspace_libraries: shared } : {}),
           ...(capped ? { component_total: found.length } : {}),
+          ...(sharedTotal > sharedShown ? { workspace_library_total: sharedTotal } : {}),
           ...(libraries
             ? {
                 libraries: readableCanvases()
@@ -222,6 +240,11 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
           ...(capped
             ? {
                 note: `Showing ${COMPACT_LIST_CAP} of ${found.length} components. Narrow with query, or read one with get_component.`,
+              }
+            : {}),
+          ...(sharedTotal > sharedShown
+            ? {
+                note: `Showing ${sharedShown} of ${sharedTotal} published components. Narrow with query.`,
               }
             : {}),
           ...(components.length || shared.length
