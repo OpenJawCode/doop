@@ -3,9 +3,11 @@ import { keyed } from '../shared/schemaFields.ts'
 import { activeComponents, PROP_TYPES, USE_TAG, type ComponentDef } from '../shared/components.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
 import type { ToolShape } from './agentToolShapes.ts'
+import { usageByComponent } from './componentUsage.ts'
 import {
   catalog,
   catalogEntry,
+  compactCatalogEntry,
   changeInstances,
   componentDetail,
   ComponentError,
@@ -154,6 +156,11 @@ function inferredNote(names: string[]): string {
   return ` Props inferred from the markup: ${names.join(', ')}. To name one yourself, write data-doop-prop on its element (now: update_component with find + replace on the template, before instances set it); pass props to give one a type or description.`
 }
 
+/** A compact list is for knowing what exists; past this many names the answer is
+ *  the same file spill the full catalog caused, so it stops and says how many
+ *  there are and how to narrow. */
+const COMPACT_LIST_CAP = 200
+
 export const COMPONENT_TOOLS: ComponentTool[] = [
   {
     name: 'list_components',
@@ -164,36 +171,57 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     shape: {
       query: z.string().optional().describe('Only components whose name or description contains this'),
       libraries: z.boolean().optional().describe('Also list importable components from other canvases'),
+      compact: z
+        .boolean()
+        .optional()
+        .describe(
+          'Names, ids and instance counts only. Read one with get_component (or list_components with query) when you need its props and usage',
+        ),
     },
-    run({ query, libraries }, { canvas, readableCanvases }) {
+    run({ query, libraries, compact }, { canvas, readableCanvases }) {
       const wanted = typeof query === 'string' ? query.toLowerCase() : ''
       const matches = (def: ComponentDef) =>
         !wanted || def.name.toLowerCase().includes(wanted) || def.description.toLowerCase().includes(wanted)
-      const components = catalog(canvas, activeComponents(canvas.components).filter(matches))
+      const usage = usageByComponent(canvas)
+      const found = activeComponents(canvas.components).filter(matches)
+      const components = compact
+        ? found.slice(0, COMPACT_LIST_CAP).map((def) => compactCatalogEntry(def, usage.get(def.id)))
+        : catalog(canvas, found)
+      const matchesEntry = (entry: { name: string; description?: string }) =>
+        !wanted || entry.name.toLowerCase().includes(wanted) || (entry.description ?? '').toLowerCase().includes(wanted)
       const shared = libraryCatalog(canvas)
         .map((library) => ({
           ...library,
-          components: library.components.filter(
-            (entry) =>
-              !wanted ||
-              entry.name.toLowerCase().includes(wanted) ||
-              (entry.description ?? '').toLowerCase().includes(wanted),
-          ),
+          components: compact
+            ? library.components.filter(matchesEntry).map((entry) => entry.name)
+            : library.components.filter(matchesEntry),
         }))
         .filter((library) => library.components.length)
+      /* a compact list is a map, not the catalog: names past the cap are the
+         same spill the full list caused, so it says how many and how to narrow */
+      const capped = compact && found.length > COMPACT_LIST_CAP
       return {
         data: {
           components,
           ...(shared.length ? { workspace_libraries: shared } : {}),
+          ...(capped ? { component_total: found.length } : {}),
           ...(libraries
             ? {
                 libraries: readableCanvases()
                   .filter((other) => other.id !== canvas.id && activeComponents(other.components).length)
-                  .map((other) => ({
-                    canvas_id: other.id,
-                    canvas_name: other.name,
-                    components: activeComponents(other.components).filter(matches).map(importableEntry),
-                  })),
+                  .map((other) => {
+                    const entries = activeComponents(other.components).filter(matches)
+                    return {
+                      canvas_id: other.id,
+                      canvas_name: other.name,
+                      components: compact ? entries.map((def) => def.name) : entries.map(importableEntry),
+                    }
+                  }),
+              }
+            : {}),
+          ...(capped
+            ? {
+                note: `Showing ${COMPACT_LIST_CAP} of ${found.length} components. Narrow with query, or read one with get_component.`,
               }
             : {}),
           ...(components.length || shared.length
