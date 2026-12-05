@@ -575,13 +575,16 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   values (not `data-doop-*` bookkeeping or `class`/`style`), an instance's `data-doop-props` and
   `data-doop-overrides` JSON decoded back into the values it holds (`jsonStrings` recurses into the
   escaped inner override `renderInstance` stores), and each component's template and prop defaults.
-  Component mains are excluded from the frame sweep so one match is not reported twice. `limit` (default 50,
+  A component's main element is skipped inside its frame so one match is not reported twice — only that
+  subtree, never the whole frame, since `create_component` can turn one element of a screen into a component
+  and the rest of the screen still holds its own text. `limit` (default 50,
   max 200) caps the list while `total` stays exact (`searchHtml` counts every match and builds only those still
-  wanted). A document whose raw source cannot hold the query is not parsed at all — the escaping characters
-  `& < > " '` are the only ones that can hide a match from a linear scan, since HTML escaping adds no letters —
-  which turns an absent word on 300 frames into one pass instead of 300 parses (~15 s on a 124 MB canvas, measured).
-  `SEARCH_BUDGET_MS` (8 s) bounds the whole call: past it the answer carries `complete: false`, `skipped` frames,
-  and says the total is a minimum rather than holding the request open.
+  wanted). A document whose raw source cannot hold the query is not parsed at all, which turns an absent word
+  on 300 frames into one pass instead of 300 parses (~15 s on a 124 MB canvas, measured); the scan models every
+  spelling a space takes (`&nbsp;`, `&#160;`, `&#xA0;`, `\u00a0`) and any query holding an escapable or
+  non-ASCII character is parsed, so an encoded form is never missed. `SEARCH_BUDGET_MS` (8 s) bounds the whole
+  call across frames _and_ component templates: past it the answer carries `complete: false`, `skipped` frames,
+  `components_skipped` templates, and a note naming which part stopped, rather than holding the request open.
   Tests: `tests/canvasSearch.test.ts` drives the real MCP tool and asserts a text, an attribute and a
   component-default match in one answer, an override found as it reads, `match_case`, the limit, and
   that script/style content and Doop bookkeeping never match.
