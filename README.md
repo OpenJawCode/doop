@@ -1240,3 +1240,4 @@ changes under the same license.
 The **doop name and logo are trademarks** and are not covered by the code license —
 please rebrand derived services.
 <!-- probe -->
+x
