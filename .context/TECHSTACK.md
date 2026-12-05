@@ -2143,6 +2143,11 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   blink its rows out, and fades only when collapsed or expanded. Home warms the Workspace page's
   detail while a workspace's canvases are in view (`src/lib/workspaceCache.ts`), so its panes draw on
   the first frame instead of a skeleton; the page refetches on arrival.
+- Browser tab title (`src/lib/documentTitle.ts`): `index.html` ships one title, so every Doop tab read
+  the same. `CanvasPage` now sets it from the live canvas — `<Canvas> — Doop`, and `<Page> · <Canvas> — Doop`
+  when the canvas has more than one page, kept in step with renames and the open page — and restores the
+  default on unmount. The title it produces is a pure function of store state, so it is tested without a DOM
+  (`tests/documentTitle.test.ts`) as well as in the real page (`tests/documentTitle.browser.test.ts`).
 - Error boundaries (`src/components/ui/error-boundary.tsx`): a render error unmounts everything up to the nearest
   `ErrorBoundary`, which shows one line in the failed area's place ("This couldn't be shown", Retry) and reports it:
   to the console and to PostHog (`captureCaughtError`, with the component that threw), once per repeated failure.

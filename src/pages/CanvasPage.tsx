@@ -2,6 +2,7 @@ import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
 import { followPageInUrl } from '../lib/pageUrl'
+import { DEFAULT_TITLE, canvasDocumentTitle } from '../lib/documentTitle'
 import { takeSideButtons } from '../lib/sideButtons'
 import { MOD_KEY, PRESENT_SHORTCUT_HINT, isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
@@ -353,6 +354,21 @@ export function CanvasPage({
   useEffect(() => {
     if (canvas?.id === canvasId) ensureTab(canvas.id, canvas.name)
   }, [canvas, canvasId])
+
+  /* the browser tab's title follows the canvas and the open page (#777); it
+     goes back to the default when this page unmounts, so the home screen and
+     the next route do not carry a canvas name */
+  useEffect(() => {
+    document.title = canvasDocumentTitle(canvas, activePageId, canvasId)
+  }, [canvas, activePageId, canvasId])
+  /* leaving the canvas restores the default title, on unmount only: it must
+     not run between two titles of the same canvas */
+  useEffect(
+    () => () => {
+      document.title = DEFAULT_TITLE
+    },
+    [],
+  )
 
   /* back from checkout on the way to a component library: open the Components
      tab, whose panel holds the note and takes it from here */

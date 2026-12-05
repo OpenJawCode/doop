@@ -20,6 +20,9 @@ declare global {
       frameHtml: (id: string) => string
       /** the canvas tool in use */
       tool: () => string
+      /** what a route change does: unmount the page, leaving whatever its
+       *  cleanup set behind (the tab title) */
+      unmount: () => void
     }
   }
 }

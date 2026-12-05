@@ -32,8 +32,12 @@
         setTasks: (tasks) => useStore.getState().setTasks(tasks),
         frameHtml: (id) => useStore.getState().canvas.frames.find((frame) => frame.id === id).html,
         tool: () => useStore.getState().tool,
+        /* what a route change does to the page, so a test can read what the
+           unmount leaves behind (the tab title) */
+        unmount: () => root.unmount(),
       }
-      createRoot(document.getElementById('root')).render(
+      const root = createRoot(document.getElementById('root'))
+      root.render(
         React.createElement(
           TooltipProvider,
           null,
