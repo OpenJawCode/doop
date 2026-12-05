@@ -568,6 +568,23 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   have a handler on each surface. Tests: `agentToolParity.test.ts` (names, then each parameter's type, bounds and
   requiredness, with the exceptions listed), `residentPageTools.test.ts` (the check), `sharedToolHandlers.test.ts`
   (both surfaces answer alike), `zodWording.test.ts`.
+- Searching a canvas (`search_canvas`, `server/canvasSearch.ts` over `shared/canvasSearch.ts`): one call
+  answers "where does this string appear?", which otherwise meant `get_frame` over every frame (up to 270 KB
+  each) — issue #646, where an agent worked around the gap by reading an OAuth token off disk. It covers
+  what the page shows: text nodes (not `<script>`, `<style>`, `<template>` or `<textarea>`), attribute
+  values (not `data-doop-*` bookkeeping or `class`/`style`), an instance's `data-doop-props` and
+  `data-doop-overrides` JSON decoded back into the values it holds (`jsonStrings` recurses into the
+  escaped inner override `renderInstance` stores), and each component's template and prop defaults.
+  Component mains are excluded from the frame sweep so one match is not reported twice. `limit` (default 50,
+  max 200) caps the list while `total` stays exact (`searchHtml` counts every match and builds only those still
+  wanted). A document whose raw source cannot hold the query is not parsed at all — the escaping characters
+  `& < > " '` are the only ones that can hide a match from a linear scan, since HTML escaping adds no letters —
+  which turns an absent word on 300 frames into one pass instead of 300 parses (~15 s on a 124 MB canvas, measured).
+  `SEARCH_BUDGET_MS` (8 s) bounds the whole call: past it the answer carries `complete: false`, `skipped` frames,
+  and says the total is a minimum rather than holding the request open.
+  Tests: `tests/canvasSearch.test.ts` drives the real MCP tool and asserts a text, an attribute and a
+  component-default match in one answer, an override found as it reads, `match_case`, the limit, and
+  that script/style content and Doop bookkeeping never match.
 - Pages over MCP (`server/mcp.ts`): `get_canvas` lists `pages` (id, name, `startFrameId`) and
   every frame's `pageId`, and narrows to one page with `page_id`; `create_canvas_page` adds an
   empty page at the end (`actions.createCanvasPage`, a server-minted id, `MAX_PAGES` enforced)
