@@ -14,6 +14,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { store } from './store.ts'
+import { searchCanvas } from './canvasSearch.ts'
 import { composedHtml, stampRender } from './frameCompose.ts'
 import { TOOL_SHAPES, type SharedToolName } from './agentToolShapes.ts'
 import { sharedToolHandler } from './sharedToolHandlers.ts'
@@ -625,6 +626,51 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         withFeedbackNotice(text(overview.data), canvas_id, agent_name ? actorFrom(agent_name) : undefined),
         canvas_id,
         overview.shown,
+      )
+    },
+  )
+
+  server.registerTool(
+    'search_canvas',
+    {
+      title: 'Search a canvas',
+      description:
+        "Find where a string appears anywhere on a canvas, without reading every frame. Searches the text people read, attribute values (an input's value or placeholder, an image's alt, a link's href), an instance's own props and part overrides (stored as JSON, so a search for an initials value with quotes finds what the JSON holds), and component templates and prop defaults. Each match names the frame or component, the page, the element's data-doop-id and the field, so the edit is a call away. Use it before a rename or a copy sweep across screens; it is read-only. Replacing many matches is still edit_frame_html or update_component, per frame and per component.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        ...TOOL_SHAPES.search_canvas,
+        agent_name: agentName.optional(),
+      },
+    },
+    async ({ canvas_id, query, match_case, page_id, limit, agent_name }) => {
+      const c = canvasFor(canvas_id, 'view')
+      if (!c) return noCanvas(canvas_id)
+      if (page_id && !canvasPages(c).some((page) => page.id === page_id))
+        return err(`No page ${page_id} on this canvas. Its pages are listed by get_canvas.`)
+      /* every frame's HTML: the whole point is not to read them one by one */
+      const canvas = await store.load(c.id)
+      if (!canvas) return noCanvas(canvas_id)
+      arrive(canvas_id, agent_name)
+      const found = searchCanvas(canvas, { query, matchCase: match_case, pageId: page_id, limit: limit ?? 50 })
+      return withFeedbackNotice(
+        text({
+          ...found,
+          ...(found.total === 0 && found.complete
+            ? {
+                note: 'Nothing on this canvas holds that text. A component used here may show it from its own main: list_components shows each one.',
+              }
+            : {}),
+          ...(found.complete
+            ? {}
+            : {
+                note: `This canvas is larger than one call can read: only ${found.searched.frames} of ${
+                  found.searched.frames + found.skipped
+                } frames were searched, so the total is a minimum and a match may be on a frame not read. Narrow the search with page_id.`,
+              }),
+        }),
+        canvas_id,
+        agent_name ? actorFrom(agent_name) : undefined,
       )
     },
   )
