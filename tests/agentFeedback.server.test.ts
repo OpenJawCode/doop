@@ -39,7 +39,7 @@ it('tells the agent where the report actually went, which on a local server is n
   const reply = JSON.parse(first!.text) as { note: string }
   /* this harness runs on http://localhost:<port>, which is this instance */
   expect(reply.note).toMatch(/Admin → Agent feedback/)
-  expect(reply.note).toMatch(/stays on this server/)
+  expect(reply.note).toMatch(/It does not go to the Doop team/)
   expect(reply.note).not.toMatch(/the Doop team reads these/)
 })
 
