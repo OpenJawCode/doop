@@ -1,0 +1,26 @@
+name: Labels
+
+# Applies the `area:` labels in .github/labeler.yml from the paths a pull request touches, so the
+# list can be filtered by area before anyone has read it. `pull_request_target` is what lets this
+# label a fork's pull request; nothing from the pull request is checked out or run here.
+#
+# Issues already arrive labelled: the issue forms in .github/ISSUE_TEMPLATE add `type:` and
+# `status: needs triage` themselves. An area on an issue comes from a maintainer, because reading
+# one out of prose is a guess.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  area:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v7
+        with:
+          # Only add: a label a maintainer set by hand outlives a later push that no longer
+          # matches the rule.
+          sync-labels: false
