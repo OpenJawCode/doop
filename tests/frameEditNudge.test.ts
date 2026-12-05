@@ -25,29 +25,26 @@ let client: Client
 
 type ToolResponse = { content: { type: string; text?: string }[]; isError?: boolean }
 
+/** Every text block of a result: the JSON one, and a nudge after it. */
+async function call(name: string, args: Record<string, unknown>): Promise<string[]> {
+  const response = (await client.callTool({ name, arguments: { agent_name: 'Tester', ...args } })) as ToolResponse
+  await propagation.whenIdle()
+  expect(response.isError).toBeFalsy()
+  return response.content.flatMap((block) => (block.type === 'text' ? [block.text ?? ''] : []))
+}
+
 async function callText(name: string, args: Record<string, unknown>): Promise<string> {
-  const response = (await client.callTool({ name, arguments: { agent_name: 'Tester', ...args } })) as ToolResponse
-  await propagation.whenIdle()
-  expect(response.isError).toBeFalsy()
-  return response.content.flatMap((block) => (block.type === 'text' ? [block.text ?? ''] : [])).join('\n')
+  return (await call(name, args)).join('\n')
 }
 
-/** The JSON block of a result, which is the first one: a nudge may follow it. */
-async function callJson(name: string, args: Record<string, unknown>): Promise<{ frame: { id: string } }> {
-  const response = (await client.callTool({ name, arguments: { agent_name: 'Tester', ...args } })) as ToolResponse
-  await propagation.whenIdle()
-  expect(response.isError).toBeFalsy()
-  const first = response.content.find((block) => block.type === 'text')?.text ?? ''
-  return JSON.parse(first)
-}
-
-async function framed(canvasId: string, body: string) {
-  const data = await callJson('create_frame', {
-    canvas_id: canvasId,
+/** A frame whose price is styled in a `<style>` block, so `#111` is a colour there. */
+async function framedPrice(): Promise<string> {
+  const [first] = await call('create_frame', {
+    canvas_id: store.createCanvas('Canvas', OWNER).id,
     name: 'Screen',
-    html: `<!doctype html><html><head><style>.price{color:#111}</style></head><body>${body}</body></html>`,
+    html: '<!doctype html><html><head><style>.price{color:#111}</style></head><body><p class="price">Jane Doe</p></body></html>',
   })
-  return data.frame.id as string
+  return (JSON.parse(first ?? '') as { frame: { id: string } }).frame.id
 }
 
 beforeEach(async () => {
@@ -64,50 +61,22 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-/* The screenshot nudge fires on every edit_frame_html, including a rename that
-   cannot change the rendering — the noise that teaches agents to skip it (#648). */
 describe('the post-edit screenshot nudge', () => {
   it('is left out of a text-only edit', async () => {
-    const canvas = store.createCanvas('Canvas', OWNER)
-    const frameId = await framed(canvas.id, '<p class="price">Jane Doe</p>')
-
+    const frameId = await framedPrice()
     const text = await callText('edit_frame_html', { frame_id: frameId, old_str: 'Jane Doe', new_str: 'Alex Rivera' })
     expect(text).toContain(TEXT_EDIT_NOTE)
     expect(text).not.toContain(REVIEW_NUDGE)
   })
 
-  it('stays for an edit that changes a style, because the frame may now look wrong', async () => {
-    const canvas = store.createCanvas('Canvas', OWNER)
-    const frameId = await framed(canvas.id, '<p class="price">Jane Doe</p>')
-
-    const text = await callText('edit_frame_html', {
-      frame_id: frameId,
-      old_str: 'color:#111',
-      new_str: 'color:#c00',
-    })
+  it.each([
+    { label: 'a style declaration', oldStr: 'color:#111', newStr: 'color:#c00' },
+    { label: 'a bare value inside CSS', oldStr: '#111', newStr: '#c00' },
+    { label: 'markup grown around the text', oldStr: 'Jane Doe', newStr: '<strong>Jane Doe</strong>' },
+  ])('stays for $label, because the frame may now look wrong', async ({ oldStr, newStr }) => {
+    const frameId = await framedPrice()
+    const text = await callText('edit_frame_html', { frame_id: frameId, old_str: oldStr, new_str: newStr })
     expect(text).toContain(REVIEW_NUDGE)
     expect(text).not.toContain(TEXT_EDIT_NOTE)
-  })
-
-  it('stays when only a value changes inside CSS, because the colour changed', async () => {
-    const canvas = store.createCanvas('Canvas', OWNER)
-    const frameId = await framed(canvas.id, '<p class="price">Jane Doe</p>')
-
-    /* the find is a bare value: no property name in either string to classify */
-    const text = await callText('edit_frame_html', { frame_id: frameId, old_str: '#111', new_str: '#c00' })
-    expect(text).toContain(REVIEW_NUDGE)
-    expect(text).not.toContain(TEXT_EDIT_NOTE)
-  })
-
-  it('stays when a text edit grows the markup around it', async () => {
-    const canvas = store.createCanvas('Canvas', OWNER)
-    const frameId = await framed(canvas.id, '<p class="price">Jane Doe</p>')
-
-    const text = await callText('edit_frame_html', {
-      frame_id: frameId,
-      old_str: 'Jane Doe',
-      new_str: '<strong>Jane Doe</strong>',
-    })
-    expect(text).toContain(REVIEW_NUDGE)
   })
 })
