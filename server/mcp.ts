@@ -2242,7 +2242,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       const frame = edited.frame
       /* a rename, a price, a slug: the frame looks the same, so do not spend the
          agent's attention on a screenshot it does not need (#648) */
-      const note = editReach(old_str, new_str) === 'text' ? TEXT_EDIT_NOTE : REVIEW_NUDGE
+      const note = editReach(old_str, new_str, frame.html) === 'text' ? TEXT_EDIT_NOTE : REVIEW_NUDGE
       return withPreview(
         withStatusNudge(
           withFeedback(

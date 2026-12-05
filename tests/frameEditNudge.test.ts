@@ -89,6 +89,16 @@ describe('the post-edit screenshot nudge', () => {
     expect(text).not.toContain(TEXT_EDIT_NOTE)
   })
 
+  it('stays when only a value changes inside CSS, because the colour changed', async () => {
+    const canvas = store.createCanvas('Canvas', OWNER)
+    const frameId = await framed(canvas.id, '<p class="price">Jane Doe</p>')
+
+    /* the find is a bare value: no property name in either string to classify */
+    const text = await callText('edit_frame_html', { frame_id: frameId, old_str: '#111', new_str: '#c00' })
+    expect(text).toContain(REVIEW_NUDGE)
+    expect(text).not.toContain(TEXT_EDIT_NOTE)
+  })
+
   it('stays when a text edit grows the markup around it', async () => {
     const canvas = store.createCanvas('Canvas', OWNER)
     const frameId = await framed(canvas.id, '<p class="price">Jane Doe</p>')
