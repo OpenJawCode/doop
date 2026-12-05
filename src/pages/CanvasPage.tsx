@@ -1585,3 +1585,5 @@ function CanvasName({ readOnly }: { readOnly: boolean }) {
     />
   )
 }
+
+<!-- labeler probe -->
