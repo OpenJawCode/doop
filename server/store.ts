@@ -565,6 +565,14 @@ class Store {
     }
   }
 
+  /** The frame /i/<id>.jpg previews for a canvas: the one a person picked,
+   *  else its most recently edited frame. A picked frame that no longer
+   *  exists falls back to that default rather than a broken image. */
+  private previewFrameIdOf(c: Canvas): string | undefined {
+    if (c.thumbnailFrameId && c.frames.some((f) => f.id === c.thumbnailFrameId)) return c.thumbnailFrameId
+    return c.frames.length ? c.frames.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a)).id : undefined
+  }
+
   /** The dashboard row for one canvas. `viewerId` decides only whether the
    *  canvas is marked as shared-with-me; pass undefined for views that have
    *  no viewer-relative meaning (the admin index). */
@@ -578,9 +586,11 @@ class Store {
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
       frameCount: c.frames.length,
-      /* most recently touched frame — the home dashboard renders it as the
-         canvas preview via the public /i/ image pipeline */
-      previewFrameId: c.frames.length ? c.frames.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a)).id : undefined,
+      /* the frame the person picked as the thumbnail, else the most recently
+         touched one — the home dashboard renders it as the canvas preview via
+         the public /i/ image pipeline */
+      previewFrameId: this.previewFrameIdOf(c),
+      ...(c.thumbnailFrameId ? { thumbnailFrameId: c.thumbnailFrameId } : {}),
     }
   }
 
@@ -987,6 +997,38 @@ class Store {
     this.remember(c, ['workspaceId'])
     if (workspaceId) c.workspaceId = workspaceId
     else delete c.workspaceId
+    /* a canvas no longer in a workspace cannot be in one of its folders */
+    if (!workspaceId && c.folderId) {
+      this.remember(c, ['folderId'])
+      delete c.folderId
+    }
+    this.saveCanvasLater(c)
+    return c
+  }
+
+  /** File a canvas in a folder of its workspace, or (undefined) back on the
+   *  workspace's top level. Access checks are the caller's — the folder must
+   *  belong to the canvas's own workspace (server/folders.ts). */
+  setFolder(id: string, folderId: string | undefined): Canvas | undefined {
+    const c = this.canvases.get(id)
+    if (!c) return undefined
+    requireBoundary('store.setFolder')
+    this.remember(c, ['folderId'])
+    if (folderId) c.folderId = folderId
+    else delete c.folderId
+    this.saveCanvasLater(c)
+    return c
+  }
+
+  /** Pick the frame a dashboard shows for this canvas, or (undefined) back to
+   *  the most recently edited one (the derived default in toMeta). */
+  setThumbnailFrame(id: string, frameId: string | undefined): Canvas | undefined {
+    const c = this.canvases.get(id)
+    if (!c) return undefined
+    requireBoundary('store.setThumbnailFrame')
+    this.remember(c, ['thumbnailFrameId'])
+    if (frameId) c.thumbnailFrameId = frameId
+    else delete c.thumbnailFrameId
     this.saveCanvasLater(c)
     return c
   }

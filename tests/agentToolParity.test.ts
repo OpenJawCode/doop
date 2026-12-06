@@ -31,6 +31,15 @@ const BY_CONTEXT = [
   'get_comments',
   'list_canvases', // a resident run is scoped to its canvas
   'create_canvas',
+  /* filing and lifecycle: a resident run designs on its one canvas; folders,
+     moving it and destroying it belong to the person's dashboard */
+  'list_folders',
+  'create_folder',
+  'update_folder',
+  'delete_folder',
+  'move_canvas',
+  'delete_canvas',
+  'set_canvas_thumbnail',
   'get_profile',
   /* repo import cards queued for a person's own MCP agent; the resident runs
      its repo cards itself (runRepoCards), reading the repo the same way */

@@ -135,6 +135,8 @@ function canvasColumns(c: Canvas) {
     category: c.category ?? null,
     copyCount: c.copyCount ?? 0,
     workspaceId: c.workspaceId ?? null,
+    folderId: c.folderId ?? null,
+    thumbnailFrameId: c.thumbnailFrameId ?? null,
     updatedAt: c.updatedAt,
   }
 }
@@ -1480,6 +1482,8 @@ export async function hydrate(): Promise<Hydrated> {
     ...(isCommunityCategory(c.category) ? { category: c.category } : {}),
     ...(c.copyCount ? { copyCount: c.copyCount } : {}),
     ...(c.workspaceId ? { workspaceId: c.workspaceId } : {}),
+    ...(c.folderId ? { folderId: c.folderId } : {}),
+    ...(c.thumbnailFrameId ? { thumbnailFrameId: c.thumbnailFrameId } : {}),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     frames: [],

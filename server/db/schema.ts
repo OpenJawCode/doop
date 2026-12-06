@@ -88,9 +88,33 @@ export const canvases = pgTable('canvases', {
   /** the shared workspace this canvas lives in; null = the owner's personal
    *  space. Every workspace member can open a workspace canvas. */
   workspaceId: text('workspace_id'),
+  /** the folder of its workspace it is filed in; null = the workspace's top
+   *  level (server/folders.ts). A personal canvas is never in a folder. */
+  folderId: text('folder_id'),
+  /** the frame the dashboard shows as this canvas's preview; null = the most
+   *  recently edited frame (store.toMeta) */
+  thumbnailFrameId: text('thumbnail_frame_id'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })
+
+/** A folder of a workspace's canvases (server/folders.ts). Folders nest, at
+ *  most MAX_FOLDER_DEPTH deep; a subfolder lives in its parent's workspace,
+ *  so workspaceId is set on every row and parentId only on a subfolder. */
+export const canvasFolders = pgTable(
+  'canvas_folders',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    /** null = a top-level folder */
+    parentId: text('parent_id'),
+    name: text('name').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [index('canvas_folders_workspace_idx').on(t.workspaceId)],
+)
 
 /** A shared workspace: a team's home for canvases. Membership (below) grants
  *  access to every canvas inside it, so a workspace is the org-level unit

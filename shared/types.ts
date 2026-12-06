@@ -90,6 +90,10 @@ export interface CanvasMeta {
   frameCount: number
   /** most recently updated frame — render /i/<id>.jpg for a canvas preview */
   previewFrameId?: string
+  /** the frame the person picked as this canvas's thumbnail, when they did */
+  thumbnailFrameId?: string
+  /** the workspace folder it is filed in; unset = the workspace's top level */
+  folderId?: string
   /** agents that have worked on this canvas (most recent first) */
   agents?: { name: string; owner?: string; lastAt?: number }[]
   /** the owner first, then everyone invited — the home tile's avatar stack;
@@ -180,6 +184,12 @@ export interface Canvas {
    *  can open it, on top of the owner and invited members. Unset = the
    *  owner's personal space. */
   workspaceId?: string
+  /** the workspace folder it is filed in; unset = the workspace's top level
+   *  (server/folders.ts). A personal canvas is never in a folder. */
+  folderId?: string
+  /** the frame the dashboard shows as this canvas's preview; unset = the most
+   *  recently edited frame */
+  thumbnailFrameId?: string
   /** set while the owner lists this canvas in the community gallery. The
    *  gallery shows previews and hands out copies — it never opens the
    *  canvas itself, so publishing does not change who can edit it. */

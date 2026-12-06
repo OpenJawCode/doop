@@ -578,6 +578,22 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `MAX_PAGE_NAME`. The guide's "Frames and HTML" section says when a page beats a frame. Tests:
   the page and `update_canvas` cases in `mcp-tools.test.ts`, `residentPageTools.test.ts` (the
   resident has the same tool).
+- Folders and canvas lifecycle over MCP (`server/folders.ts`, `shared/folders.ts`): the hosted
+  product's folder tools, built for the self-hosted edition. A folder belongs to one workspace and
+  nests at most `MAX_FOLDER_DEPTH` levels deep (a top-level folder is 1), so `canvas_folders` carries
+  `workspace_id` on every row and `parent_id` only on a subfolder; `canvases.folder_id` is the other
+  half of the link and a personal canvas is never filed. Access is the workspace's — a folder is
+  shared exactly as its workspace is, so `roleInFolder` reports `edit` for a member and `approve`
+  for its owner or admins, and no tool narrows a folder below the workspace. `hydrateFolders()` runs
+  at boot beside `hydrateWorkspaces()`. `list_folders`, `create_folder` (`createProblem` refuses a
+  missing workspace, an inactive one, a foreign parent and a parent already at the depth limit),
+  `update_folder` (rename only) and `delete_folder` (refuses a folder that still holds canvases or
+  subfolders) sit with `move_canvas` (owner or workspace admin, `store.setFolder`), `delete_canvas`
+  (`actions.deleteCanvas`, the route's own path) and `set_canvas_thumbnail`
+  (`store.setThumbnailFrame`; `store.toMeta` derives `previewFrameId` from it, falling back to the
+  most recently edited frame when the picked one is gone, so `/i/<id>.jpg` never 404s on a deleted
+  frame). Migration `0069_canvas_folders`. Tests: `folders.test.ts` (the store and role rules),
+  `folders.server.test.ts` (the tools over a real server, real DB, real migration).
 - Fitting a frame to its content (`server/frameFit.ts`, `measureContent` in
   `server/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
   `update_frame`, `create_frame` and `set_frame_html`, for MCP agents and the resident alike

@@ -961,7 +961,7 @@ tools; `tests/agentToolParity.test.ts` lists the MCP tools it does not have yet.
 
 ### MCP tools
 
-42 tools: 40 built in ([`server/mcp.ts`](server/mcp.ts)) plus the two Linear tools its extension
+85 tools: 83 built in ([`server/mcp.ts`](server/mcp.ts)) plus the two Linear tools its extension
 registers ([`server/linear/extension.ts`](server/linear/extension.ts)). Every tool carries
 read-only / destructive / idempotent annotations; the server registers no MCP prompts.
 
@@ -977,6 +977,14 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `update_canvas`          | Rename a canvas                                                                                                     |
 | `set_canvas_pages`       | Create, rename, reorder or delete canvas pages                                                                      |
 | `set_page_background`    | Paint one page's canvas a colour of its own, or clear it back to the theme paper                                    |
+| `set_canvas_thumbnail`   | Pick the frame the dashboard shows for a canvas, or go back to its most recently edited one                         |
+| `delete_canvas`          | Delete a canvas with everything on it — owner or workspace admin only                                               |
+| `move_canvas`            | File a canvas in a folder of its workspace, or back on the workspace's top level                                    |
+| **Folders**              |                                                                                                                     |
+| `list_folders`           | The folders of your workspaces: name, parent, depth, your role, and how many canvases each holds directly           |
+| `create_folder`          | Add a folder to a workspace, or a subfolder under a parent (10 levels deep at most)                                 |
+| `update_folder`          | Rename a folder                                                                                                     |
+| `delete_folder`          | Delete a folder that holds no canvases and no subfolders — it never deletes a canvas                                |
 | **Frames**               |                                                                                                                     |
 | `create_frame`           | Add a frame with HTML (auto-placed if no x/y)                                                                       |
 | `get_frame`              | Read a frame including its HTML                                                                                     |
