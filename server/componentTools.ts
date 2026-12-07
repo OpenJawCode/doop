@@ -189,6 +189,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       /* a published library spills the same way, so it gets its own cap and reports the total */
       let budget = COMPACT_LIST_CAP
       let publishedTotal = 0
+      let importableTotal = 0
       const shared = libraryCatalog(canvas)
         .map((library) => {
           const entries = library.components.filter((entry) => matches(entry.name, entry.description))
@@ -216,20 +217,27 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
           ...(sharedShown < publishedTotal ? { workspace_library_total: publishedTotal } : {}),
           ...(libraries
             ? {
-                libraries: readableCanvases()
-                  .filter((other) => other.id !== canvas.id && activeComponents(other.components).length)
-                  .map((other) => {
-                    const entries = activeComponents(other.components).filter((def) =>
-                      matches(def.name, def.description),
-                    )
-                    return {
-                      canvas_id: other.id,
-                      canvas_name: other.name,
-                      components: compact ? entries.map((def) => def.name) : entries.map(importableEntry),
-                    }
-                  }),
+                /* the same spilling happens across canvases: the shared set gets the cap left
+                   after the published ones, and the answer says how many it did not show */
+                libraries: (() => {
+                  let left = budget
+                  return readableCanvases()
+                    .filter((other) => other.id !== canvas.id && activeComponents(other.components).length)
+                    .map((other) => {
+                      const entries = activeComponents(other.components).filter((def) =>
+                        matches(def.name, def.description),
+                      )
+                      importableTotal += entries.length
+                      const all = compact ? entries.map((def) => def.name) : entries.map(importableEntry)
+                      const kept = all.slice(0, left)
+                      left -= kept.length
+                      return { canvas_id: other.id, canvas_name: other.name, components: kept }
+                    })
+                    .filter((other) => other.components.length)
+                })(),
               }
             : {}),
+          ...(libraries ? { importable_total: importableTotal } : {}),
           ...(note ? { note } : {}),
         },
       }
