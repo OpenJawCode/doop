@@ -24,10 +24,13 @@ without the fix.
    ```bash
    bun run typecheck
    bun run lint && bun run format:check
+   bun run doc-lint && bun run knip
+   bun run --bun build
    bun run test
    ```
 
-   In the PR, say which of these you did not run.
+   That is what CI runs, in the same five groups (the test suite sharded four ways). The pre-commit
+   hook is a subset — passing it is not passing CI.
 
 ## The pull request
 
@@ -74,4 +77,4 @@ Common types: `feat`, `fix`, `chore`, `refactor`, `style`, `docs`, `test`, `ci`,
 
 A pre-commit hook (husky + lint-staged) runs oxlint and Prettier on staged files, and a commit-msg hook validates the message. Hooks install automatically via `bun install` (the `prepare` script).
 
-CI runs typecheck, lint, format check, build and the test suite (in four shards) as parallel jobs on every push and PR.
+CI runs those five groups as parallel jobs on every push and PR.
