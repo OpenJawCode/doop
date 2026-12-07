@@ -8,8 +8,6 @@ import { dirname } from 'node:path'
    `mcp.servers.doop` for OpenCode. `withEntry` is pure, so the shape is
    testable without an editor or a home directory. */
 
-export const SERVER_NAME = 'doop'
-
 /** A copy of `config` with `entry` at `path`; siblings at every level survive.
  *  The entry itself is replaced, not merged: an agent that had Doop as a stdio
  *  server keeps `command`/`args` beside the new `url` if the old object is
@@ -29,7 +27,7 @@ function isBranch(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-export async function readJson(file: string): Promise<Record<string, unknown>> {
+async function readJson(file: string): Promise<Record<string, unknown>> {
   if (!existsSync(file)) return {}
   const text = (await readFile(file, 'utf8')).trim()
   if (!text) return {}
