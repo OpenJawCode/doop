@@ -18,6 +18,8 @@ import { store } from '../server/store.ts'
 import * as propagation from '../server/propagation.ts'
 
 const OWNER = 'owner-1'
+/** what a compact list keeps, however many names there are */
+const COMPACT_CAP = 200
 
 let client: Client
 
@@ -28,6 +30,9 @@ type ResultData = {
   components?: { id: string; name: string; instances: number; signature?: string; usage?: string }[]
   component_total?: number
   note?: string
+  libraries?: { canvas_id: string; canvas_name: string; components: string[] }[]
+  workspace_library_total?: number
+  importable_total?: number
 }
 
 async function callJson(name: string, args: Record<string, unknown>): Promise<ResultData> {
@@ -105,5 +110,19 @@ describe('reading a large library', () => {
     expect(compact.components).toHaveLength(200)
     expect(compact.component_total).toBe(252)
     expect(compact.note).toMatch(/Showing 200 of 252 components/)
+  })
+
+  it('caps what it offers to import from other canvases too', async () => {
+    /* every canvas the account can read spills the same way: a second library must not
+       answer with 240 long names just because they live on another canvas */
+    const canvas = await canvasWithLibrary(1)
+    const other = await canvasWithLibrary(240)
+    const listed = await callJson('list_components', { canvas_id: canvas.id, libraries: true, compact: true })
+
+    const shown = listed.libraries?.reduce((sum, entry) => sum + entry.components.length, 0) ?? 0
+    expect(other.id).toBeTruthy()
+    expect(shown).toBe(COMPACT_CAP)
+    expect(listed.importable_total).toBe(240)
+    expect(JSON.stringify(listed).length).toBeLessThan(20_000)
   })
 })
