@@ -591,6 +591,7 @@ class Store {
          the public /i/ image pipeline */
       previewFrameId: this.previewFrameIdOf(c),
       ...(c.thumbnailFrameId ? { thumbnailFrameId: c.thumbnailFrameId } : {}),
+      ...(c.folderId ? { folderId: c.folderId } : {}),
     }
   }
 
@@ -994,11 +995,14 @@ class Store {
     const c = this.canvases.get(id)
     if (!c) return undefined
     requireBoundary('store.setWorkspace')
+    if (c.workspaceId === workspaceId) return c
     this.remember(c, ['workspaceId'])
     if (workspaceId) c.workspaceId = workspaceId
     else delete c.workspaceId
-    /* a canvas no longer in a workspace cannot be in one of its folders */
-    if (!workspaceId && c.folderId) {
+    /* a folder belongs to one workspace, so a canvas that leaves — to personal
+       space or straight into another workspace — cannot stay filed in it: the
+       old workspace would keep counting it and could never delete that folder */
+    if (c.folderId) {
       this.remember(c, ['folderId'])
       delete c.folderId
     }

@@ -45,7 +45,10 @@ import type {
 /* the writes nobody awaits, while they run: what `settleWrites` waits for */
 const unawaitedWrites = new Set<Promise<unknown>>()
 
-function swallow(p: Promise<unknown>) {
+/** Run a background write that must still land before the process exits: it is
+ *  registered in the same set `flush` drains, so a restart waits for it. Every
+ *  module that writes outside a request's await path uses this one. */
+export function swallow(p: Promise<unknown>) {
   const write = p.catch((err) => console.error('[db] write failed', err))
   unawaitedWrites.add(write)
   void write.finally(() => unawaitedWrites.delete(write))

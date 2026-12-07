@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid'
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
+import { swallow } from './db/persist.ts'
 import * as t from './db/schema.ts'
 import { afterCommit } from './journal.ts'
 import * as workspaces from './workspaces.ts'
@@ -38,9 +39,9 @@ export interface FolderRecord {
 
 const records = new Map<string, FolderRecord>()
 
-function swallow(p: Promise<unknown>) {
-  p.catch((err) => console.error('[folders] write failed', err))
-}
+/* `swallow` comes from db/persist.ts: a folder write nobody awaits is still
+   one the process must not exit ahead of, so it joins that module's pending set
+   (`flush` drains it) rather than carrying a local copy that shutdown ignores. */
 
 export async function hydrateFolders(): Promise<void> {
   const rows = await db.select().from(t.canvasFolders)

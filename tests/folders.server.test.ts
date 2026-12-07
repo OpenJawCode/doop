@@ -208,6 +208,38 @@ describe('folders over MCP', () => {
     const subOnly = await call(ownerKey, 'update_folder', { folder_id: subId, name: 'Q1 launch' })
     expect(subOnly.isError).toBe(false)
   })
+
+  it('clears the filing when a canvas leaves the workspace, whichever way it leaves', async () => {
+    /* a filed canvas, listed: list_canvases must report where it was filed, or
+       a folder's contents are only reachable one full canvas read per id */
+    const filed = (await ok(ownerKey, 'create_canvas', { name: 'Filed', folder_id: subId })).data as { id: string }
+    const listed = (await owner.get('/api/canvases')).json() as Promise<{ id: string; folderId?: string }[]>
+    expect((await listed).find((c) => c.id === filed.id)?.folderId).toBe(subId)
+
+    /* out to personal space */
+    const personal = await owner.put(`/api/canvases/${filed.id}/workspace`, { workspaceId: null })
+    expect(personal.status).toBe(200)
+    const afterPersonal = (await (await owner.get(`/api/canvases/${filed.id}`)).json()) as { folderId?: string }
+    expect(afterPersonal.folderId).toBeUndefined()
+
+    /* and straight from one workspace into another: it cannot stay filed in the
+       first one's folder, which would count a canvas it no longer holds */
+    const home = await owner.put(`/api/canvases/${filed.id}/workspace`, { workspaceId })
+    expect(home.status).toBe(200)
+    const again = (await ok(ownerKey, 'move_canvas', { canvas_id: filed.id, folder_id: subId })).data as {
+      folder_id: string
+    }
+    expect(again.folder_id).toBe(subId)
+    const other = (await (await owner.post('/api/workspaces', { name: 'Second team' })).json()) as { id: string }
+    const moved = await owner.put(`/api/canvases/${filed.id}/workspace`, { workspaceId: other.id })
+    expect(moved.status).toBe(200)
+    const afterMove = (await (await owner.get(`/api/canvases/${filed.id}`)).json()) as {
+      folderId?: string
+      workspaceId?: string
+    }
+    expect(afterMove.workspaceId).toBe(other.id)
+    expect(afterMove.folderId).toBeUndefined()
+  })
 })
 
 describe('canvas lifecycle over MCP', () => {
