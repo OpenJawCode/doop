@@ -216,4 +216,16 @@ describe('the review findings on #809', () => {
   it('does not report Doop bookkeeping attributes a person cannot see', () => {
     expect(searchHtml('<div data-doop-id="abc123" data-doop-rev="4">x</div>', 'abc123').matches).toHaveLength(0)
   })
+
+  it('searches a textarea, which holds text a person reads', () => {
+    const html = '<label>Note</label><textarea placeholder="Add a note">Draft copy</textarea>'
+    expect(searchHtml(html, 'Add a note').matches).toMatchObject([{ field: 'placeholder' }])
+    expect(searchHtml(html, 'Draft copy').matches).toMatchObject([{ kind: 'text' }])
+  })
+
+  it('searches a frame with far more children than an argument list allows', () => {
+    /* `push(...children)` throws past ~125k arguments and would fail the whole call */
+    const wide = `<body><div>${'<span>x</span>'.repeat(150_000)}</div><p>Ada</p></body>`
+    expect(searchHtml(wide, 'Ada').count).toBe(1)
+  })
 })

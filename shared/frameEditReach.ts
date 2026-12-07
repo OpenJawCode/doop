@@ -7,7 +7,10 @@
 export type EditReach = 'visual' | 'text'
 
 const MARKUP = /[<>]/
-const STYLE_ATTRIBUTE = /\b(?:style|class|id)\s*=/
+/** Attributes whose value is appearance: a swap or a resize shows even when the string is
+ *  a filename or a bare token. `placeholder`, `alt`, `value` and the like are copy. */
+const VISUAL_ATTRS = ['style', 'class', 'id', 'src', 'srcset', 'poster', 'width', 'height']
+const STYLE_ATTRIBUTE = new RegExp(`\\b(?:${VISUAL_ATTRS.join('|')})\\s*=`)
 /** A declaration needs a property name AND its colon: `Top stories` is prose, `top: 0` styling. */
 const CSS_DECLARATION =
   /\b(?:color|background|border|outline|box-shadow|text-shadow|font|line-height|letter-spacing|text-align|text-decoration|opacity|display|position|inset|top|right|bottom|left|z-index|width|height|min|max|margin|padding|gap|flex|grid|transform|transition|animation|overflow|cursor|fill|stroke|content|filter|backdrop|aspect-ratio|scale|rotate|translate)\s*:/i
@@ -20,14 +23,16 @@ function insideStyleBlock(html: string, index: number): boolean {
   return html.lastIndexOf('</style', index) < open
 }
 
-/** A `style="..."` (or single-quoted) attribute whose value spans `index`. */
-function insideStyleAttribute(html: string, index: number): boolean {
+/** A visual attribute's value spanning `index`, so a bare filename or class token inside one
+ *  is classified by where it sits rather than by what it looks like. */
+function insideVisualAttribute(html: string, index: number): boolean {
   const tagStart = html.lastIndexOf('<', index)
   const tagEnd = html.indexOf('>', index)
   if (tagStart < 0 || tagEnd < 0) return false
   const tag = html.slice(tagStart, tagEnd)
   const offset = index - tagStart
-  for (const match of tag.matchAll(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/gi)) {
+  const valueAt = new RegExp(`\\b(?:${VISUAL_ATTRS.join('|')})\\s*=\\s*(["'])([\\s\\S]*?)\\1`, 'gi')
+  for (const match of tag.matchAll(valueAt)) {
     const valueStart = (match.index ?? 0) + match[0].indexOf(match[1]!) + 1
     const valueEnd = valueStart + match[2]!.length
     if (offset >= valueStart && offset < valueEnd) return true
@@ -53,7 +58,7 @@ export function editReach(find: string, replace: string, htmlAfter?: string): Ed
     ] as const) {
       if (!needle) continue
       const at = html.indexOf(needle)
-      if (at >= 0 && (insideStyleBlock(html, at) || insideStyleAttribute(html, at))) return 'visual'
+      if (at >= 0 && (insideStyleBlock(html, at) || insideVisualAttribute(html, at))) return 'visual'
     }
   }
   return 'text'

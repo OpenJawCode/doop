@@ -61,6 +61,16 @@ describe('editReach', () => {
     expect(editReach('#111', '#112', html)).toBe('text')
   })
 
+  it('looks at where a bare value sits inside a visual attribute', () => {
+    /* a unique filename or class token outside CSS still changes the design */
+    const img = '<img src="hero.png" alt="Hero" width="600" />'
+    expect(editReach('hero.png', 'hero-2.png', img)).toBe('visual')
+    const cls = '<div class="hero card">x</div>'
+    expect(editReach('hero', 'hero-wide', cls)).toBe('visual')
+    /* `alt` and a paragraph are copy even inside the same tag */
+    expect(editReach('Hero', 'Team', img)).toBe('text')
+  })
+
   it('falls back to the strings when the match cannot be placed', () => {
     /* a find that no longer matches verbatim still classifies by content */
     expect(editReach('Jane', 'Alex', '<p>Jane&nbsp;Doe</p>')).toBe('text')

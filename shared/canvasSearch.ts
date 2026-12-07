@@ -12,7 +12,9 @@ export interface CanvasMatch {
   snippet: string
 }
 
-const SKIPPED = new Set(['script', 'style', 'noscript', 'template', 'title', 'textarea'])
+/* `title` never renders its text; a `textarea` does — its value and its placeholder are
+   both text people read, so it stays searchable */
+const SKIPPED = new Set(['script', 'style', 'noscript', 'template', 'title'])
 const STYLE_ATTRS = new Set(['style', 'class', 'srcset', 'sizes'])
 /** Doop bookkeeping; the two holding authored values (props, overrides) are decoded instead. */
 const DOOP_PREFIX = 'data-doop-'
@@ -163,7 +165,9 @@ export function searchHtml(
       for (const at of offsetsIn(node.value, query, matchCase))
         push({ kind: 'text', element: parentId(node) }, node.value, at)
     }
-    if ('childNodes' in node) stack.push(...node.childNodes)
+    /* one at a time: `push(...children)` throws past the argument limit on a very wide frame,
+       failing the whole search instead of returning an incomplete one */
+    if ('childNodes' in node) for (const child of node.childNodes) stack.push(child)
   }
   return { matches: out, count, complete }
 }
