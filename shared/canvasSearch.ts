@@ -3,7 +3,7 @@ import { DOOP_ATTR } from './doopAttrs.ts'
 
 type Element = Tree.Element
 
-export type MatchKind = 'text' | 'attribute' | 'instance_prop' | 'override' | 'component_default'
+type MatchKind = 'text' | 'attribute' | 'instance_prop' | 'override' | 'component_default'
 
 export interface CanvasMatch {
   kind: MatchKind

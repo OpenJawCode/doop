@@ -8,7 +8,7 @@ import type { ComponentDef } from '../shared/components.ts'
 import type { Canvas } from '../shared/types.ts'
 import { usageByComponent } from './componentUsage.ts'
 
-export interface CanvasSearchHit extends CanvasMatch {
+interface CanvasSearchHit extends CanvasMatch {
   frame_id?: string
   frame_name?: string
   page_id?: string
