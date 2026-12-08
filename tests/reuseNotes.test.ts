@@ -5,6 +5,8 @@ vi.mock('../server/db/persist.ts', () => ({
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
@@ -172,7 +174,7 @@ describe('reuse inside components', () => {
         canRead: () => true,
         canEdit: () => true,
         userId: undefined,
-        readableCanvases: () => [],
+        readableCanvases: async () => [],
       })
       if (!outcome.ok) throw new Error(outcome.error)
       return outcome.result
@@ -212,7 +214,7 @@ async function componentOn(canvasId: string, name: string, html: string) {
       canRead: () => true,
       canEdit: () => true,
       userId: undefined,
-      readableCanvases: () => [],
+      readableCanvases: async () => [],
     },
   )
   if (!outcome.ok) throw new Error(outcome.error)
