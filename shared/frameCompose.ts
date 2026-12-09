@@ -2,6 +2,7 @@ import { isHollow, type ComponentDef } from './components.ts'
 import { referencedTokens, tokensCss, placeTokenBlock, tokensUsedBy, type DesignToken } from './designTokens.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { headSlots } from './htmlSlots.ts'
+import { stripUiSdkBlocks, uiSdkHeadBlocks } from './uiSdk.ts'
 
 /**
  * A frame's stored HTML is its source: the design, the font faces it loads and
@@ -11,6 +12,8 @@ import { headSlots } from './htmlSlots.ts'
  *  - the stylesheet of every component the document uses, `<style data-doop-component-css>`
  *  - the links and scripts those components brought, marked `data-doop-component-head`
  *  - the values of the design tokens it names, `<style data-doop-tokens>`
+ *  - the UI SDK the document's `<ui-*>` tags need, marked `data-doop-ui-sdk`
+ *    (`shared/uiSdk.ts`: a document naming no `ui-*` tag gets none of it)
  *
  * `composeFrameHtml` puts them in and `stripSharedBlocks` takes them out, both at
  * string level (no parser), so the server and the browser run the same code. A
@@ -79,6 +82,18 @@ export function componentsUsedBy<T extends SharedComponent>(html: string, defs: 
   return componentClosure(usedComponentIds(html), defs)
 }
 
+/** Put the UI SDK's blocks for this document in its head (`shared/uiSdk.ts`). A
+ *  document that names no `ui-*` tag is returned without them, so one that used to
+ *  name one loses them on the next composition. */
+export function syncUiSdkHead(html: string, tokens: readonly DesignToken[]): string {
+  const stripped = stripUiSdkBlocks(html)
+  const blocks = uiSdkHeadBlocks(
+    stripped,
+    tokens.map((token) => token.name),
+  )
+  return blocks ? insertIntoHead(stripped, blocks) : stripped
+}
+
 /** Everything a component put in the head: its stylesheet, and the links and scripts it brought.
  *  The stylesheets of the components in `keep` stay. */
 export function stripComponentHead(html: string, keep: ReadonlySet<string> = new Set()): string {
@@ -141,11 +156,12 @@ function hollowIdsIn(html: string, defs: readonly SharedComponent[]): Set<string
 
 /**
  * The source of a document: without the component stylesheets, the head tags components
- * brought and the token block. The stylesheets of the components in `keep` stay (the
- * hollow ones, see `hollowIdsIn`). Returns the input itself when it carries none.
+ * brought, the UI SDK's blocks and the token block. The stylesheets of the components in
+ * `keep` stay (the hollow ones, see `hollowIdsIn`). Returns the input itself when it
+ * carries none.
  */
 export function stripSharedBlocks(html: string, keep: ReadonlySet<string> = new Set()): string {
-  return stripTokenBlocks(stripComponentHead(html, keep))
+  return stripUiSdkBlocks(stripTokenBlocks(stripComponentHead(html, keep)))
 }
 
 function stripTokenBlocks(html: string): string {
@@ -175,11 +191,12 @@ export function composeFrame(source: string, resources: FrameResources, options:
   if (options.partial && !topSettled(source)) return { html: source, shared: '' }
   /* from the source every time: a token block the document already carries would
      otherwise keep the place it has, and the result depend on what was there */
-  const design = stripTokenBlocks(source)
+  const design = stripUiSdkBlocks(stripTokenBlocks(source))
   const defs = componentsUsedBy(design, resources.components)
-  const withComponents = syncComponentHead(design, defs)
-  const tokens = tokensCss(tokensUsedBy(withComponents, resources.tokens), resources.themes)
-  const html = placeTokenBlock(withComponents, tokens)
+  /* the SDK's bridge names tokens too, so it goes in before the token values are read */
+  const withSdk = syncUiSdkHead(syncComponentHead(design, defs), resources.tokens)
+  const tokens = tokensCss(tokensUsedBy(withSdk, resources.tokens), resources.themes)
+  const html = placeTokenBlock(withSdk, tokens)
   const shared = [tokens, ...defs.map((def) => `${def.id}\n${def.css}\n${def.head.join('\n')}`)].join('\u0000')
   return { html: html === source ? source : html, shared }
 }
@@ -197,9 +214,9 @@ export function sharedDependencies(
   source: string,
   resources: FrameResources,
 ): { tokens: string[]; components: string[] } {
-  const design = stripTokenBlocks(source)
+  const design = stripUiSdkBlocks(stripTokenBlocks(source))
   const defs = componentsUsedBy(design, resources.components)
-  const withComponents = syncComponentHead(design, defs)
+  const withComponents = syncUiSdkHead(syncComponentHead(design, defs), resources.tokens)
   const tokens = new Set(tokensUsedBy(withComponents, resources.tokens).map((token) => token.name))
   for (const name of referencedTokens(withComponents)) tokens.add(name)
   return { tokens: [...tokens], components: defs.map((def) => def.id) }
