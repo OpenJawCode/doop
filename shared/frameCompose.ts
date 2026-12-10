@@ -2,7 +2,7 @@ import { isHollow, type ComponentDef } from './components.ts'
 import { referencedTokens, tokensCss, placeTokenBlock, tokensUsedBy, type DesignToken } from './designTokens.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { headSlots } from './htmlSlots.ts'
-import { stripUiSdkBlocks, uiSdkHeadBlocks } from './uiSdk.ts'
+import { stripUiSdkBlocks, uiSdkHead } from './uiSdk.ts'
 
 /**
  * A frame's stored HTML is its source: the design, the font faces it loads and
@@ -39,6 +39,9 @@ export interface FrameResources {
 export interface ComposeOptions {
   /** the document is still streaming in: nothing is added until its top has settled */
   partial?: boolean
+  /** the origin a saved copy of the document loads from (`shared/uiSdk.ts`): its links
+   *  and imports are absolute rather than root-relative, which a file cannot resolve */
+  origin?: string
 }
 
 /** A complete `<head>` or `<body>` tag: before one has arrived, the place a block
@@ -82,16 +85,32 @@ export function componentsUsedBy<T extends SharedComponent>(html: string, defs: 
   return componentClosure(usedComponentIds(html), defs)
 }
 
-/** Put the UI SDK's blocks for this document in its head (`shared/uiSdk.ts`). A
- *  document that names no `ui-*` tag is returned without them, so one that used to
- *  name one loses them on the next composition. */
-export function syncUiSdkHead(html: string, tokens: readonly DesignToken[]): string {
+/** Put the UI SDK's blocks for this document in its head (`shared/uiSdk.ts`). A document
+ *  that names no `ui-*` tag loses any blocks it had. */
+function syncUiSdkHead(
+  html: string,
+  resources: FrameResources,
+  origin?: string,
+): { html: string; tokens: string[]; candidates: string[] } {
+  const head = uiSdkHead(html, resources.tokens, { themes: resources.themes, origin })
   const stripped = stripUiSdkBlocks(html)
-  const blocks = uiSdkHeadBlocks(
-    stripped,
-    tokens.map((token) => token.name),
-  )
-  return blocks ? insertIntoHead(stripped, blocks) : stripped
+  return {
+    html: head.html ? insertIntoHead(stripped, head.html) : stripped,
+    tokens: head.tokens,
+    candidates: head.candidates,
+  }
+}
+
+/** `used` plus the canvas tokens under `names`: what the SDK's linked stylesheet reads
+ *  through the bridge, which the document itself never names. */
+function withTokensNamed(
+  used: readonly DesignToken[],
+  names: readonly string[],
+  all: readonly DesignToken[],
+): DesignToken[] {
+  const found = new Set(used.map((token) => token.name))
+  const extra = all.filter((token) => names.includes(token.name) && !found.has(token.name))
+  return extra.length ? [...used, ...extra] : [...used]
 }
 
 /** Everything a component put in the head: its stylesheet, and the links and scripts it brought.
@@ -193,10 +212,12 @@ export function composeFrame(source: string, resources: FrameResources, options:
      otherwise keep the place it has, and the result depend on what was there */
   const design = stripUiSdkBlocks(stripTokenBlocks(source))
   const defs = componentsUsedBy(design, resources.components)
-  /* the SDK's bridge names tokens too, so it goes in before the token values are read */
-  const withSdk = syncUiSdkHead(syncComponentHead(design, defs), resources.tokens)
-  const tokens = tokensCss(tokensUsedBy(withSdk, resources.tokens), resources.themes)
-  const html = placeTokenBlock(withSdk, tokens)
+  /* the SDK's bridge names tokens too, so it goes in before the token values are read,
+     and the ones it reads without the document naming them are added to the block */
+  const sdk = syncUiSdkHead(syncComponentHead(design, defs), resources, options.origin)
+  const read = withTokensNamed(tokensUsedBy(sdk.html, resources.tokens), sdk.tokens, resources.tokens)
+  const tokens = tokensCss(read, resources.themes)
+  const html = placeTokenBlock(sdk.html, tokens)
   const shared = [tokens, ...defs.map((def) => `${def.id}\n${def.css}\n${def.head.join('\n')}`)].join('\u0000')
   return { html: html === source ? source : html, shared }
 }
@@ -208,16 +229,17 @@ export function composeFrameHtml(source: string, resources: FrameResources, opti
 
 /** What a document's composition depends on: every token it names (its components' rules
  *  included, and one the canvas does not have yet, so creating it counts), the tokens
- *  those read, and the components it uses. A change to anything else on the canvas leaves
- *  the composed document as it is. */
+ *  those read, every token the SDK's bridge would take (made or not), and the components
+ *  it uses. A change to anything else on the canvas leaves the composed document as it is. */
 export function sharedDependencies(
   source: string,
   resources: FrameResources,
 ): { tokens: string[]; components: string[] } {
   const design = stripUiSdkBlocks(stripTokenBlocks(source))
   const defs = componentsUsedBy(design, resources.components)
-  const withComponents = syncUiSdkHead(syncComponentHead(design, defs), resources.tokens)
-  const tokens = new Set(tokensUsedBy(withComponents, resources.tokens).map((token) => token.name))
-  for (const name of referencedTokens(withComponents)) tokens.add(name)
+  const sdk = syncUiSdkHead(syncComponentHead(design, defs), resources)
+  const tokens = new Set(tokensUsedBy(sdk.html, resources.tokens).map((token) => token.name))
+  for (const name of referencedTokens(sdk.html)) tokens.add(name)
+  for (const name of sdk.candidates) tokens.add(name)
   return { tokens: [...tokens], components: defs.map((def) => def.id) }
 }

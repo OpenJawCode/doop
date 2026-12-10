@@ -1,3 +1,4 @@
+import { allThemes, themeSelector, type DesignToken } from './designTokens.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 
 /**
@@ -108,9 +109,10 @@ function moduleOf(tag: string): string | undefined {
   return best
 }
 
-/** The element modules this document's tags need, in the order they sort. */
+/** The element modules this document's tags need, in the order they sort. HTML tag names
+ *  are read case-insensitively, so `<UI-SWITCH>` is the switch the browser sees. */
 export function uiSdkTagsUsed(html: string): string[] {
-  if (!html.includes('<ui-')) return []
+  if (!/<ui-/i.test(html)) return []
   const used = new Set<string>()
   for (const match of html.matchAll(/<(ui-[a-z0-9]+(?:-[a-z0-9]+)*)/gi)) {
     const name = moduleOf(match[1]!.toLowerCase().slice(3))
@@ -121,8 +123,9 @@ export function uiSdkTagsUsed(html: string): string[] {
 
 /**
  * The canvas token each `--ui-*` role is filled from, best name first. An alias, not a
- * copy of the value: `var(--accent)` resolves per theme, so a dark frame and a light
- * frame pass the same block. A canvas that already names the SDK's property wins over it.
+ * copy of the value: `var(--accent)` is substituted where it is declared, so the bridge is
+ * declared on the root and again on every theme selector (`tokensCss` does the same for
+ * the canvas's own aliases). A canvas that already names the SDK's property wins.
  */
 const TOKEN_ROLES: readonly (readonly [string, ...string[]])[] = [
   ['--ui-background', '--surface', '--background', '--bg', '--canvas'],
@@ -143,34 +146,77 @@ const TOKEN_ROLES: readonly (readonly [string, ...string[]])[] = [
   ['--ui-line-height', '--leading', '--line-height'],
 ]
 
-/** The bridge between the canvas's tokens and the SDK's, as custom-property aliases. */
-function tokenBridge(names: ReadonlySet<string>): string {
-  /* a canvas token is stored bare (`accent`); the block names it `--accent` */
-  const bare = new Set([...names].map((name) => name.replace(/^--/, '')))
-  const pairs: string[] = []
-  for (const [role, ...candidates] of TOKEN_ROLES) {
-    if (bare.has(role.replace(/^--/, ''))) continue
-    const source = candidates.find((name) => bare.has(name.replace(/^--/, '')))
-    if (source) pairs.push(`${role}:var(--${source.replace(/^--/, '')})`)
-  }
-  return pairs.length ? `:root{${pairs.join(';')}}` : ''
+interface Bridge {
+  css: string
+  /** canvas tokens whose values the linked stylesheet reads through the bridge */
+  tokens: string[]
+  /** every canvas token that would change the bridge, made or not */
+  candidates: string[]
 }
 
-/** The SDK's blocks for this document, ready to put in a head, or '' when it names
- *  no `ui-*` tag. `frameCompose` strips first, so stale blocks never double. */
-export function uiSdkHeadBlocks(html: string, tokenNames: Iterable<string>): string {
+function tokenBridge(tokens: readonly DesignToken[], themes: readonly string[]): Bridge {
+  const names = new Set(tokens.map((token) => token.name))
+  const aliases: string[] = []
+  const reads: string[] = []
+  const candidates: string[] = []
+  for (const [role, ...sources] of TOKEN_ROLES) {
+    candidates.push(role)
+    /* a canvas that names the SDK's property itself wins: no alias, and its own value is
+       what the linked stylesheet reads, so it has to reach the token block */
+    if (names.has(role)) {
+      reads.push(role)
+      continue
+    }
+    candidates.push(...sources)
+    const source = sources.find((name) => names.has(name))
+    if (!source) continue
+    reads.push(source)
+    aliases.push(`${role}:var(${source})`)
+  }
+  if (!aliases.length) return { css: '', tokens: reads, candidates }
+  const body = aliases.join(';')
+  return {
+    css: [`:root{${body}}`, ...allThemes(tokens, themes).map((theme) => `${themeSelector(theme)}{${body}}`)].join('\n'),
+    tokens: reads,
+    candidates,
+  }
+}
+
+export interface UiSdkHead {
+  /** the blocks for the document's head; '' when it names no `ui-*` tag */
+  html: string
+  /** canvas tokens the SDK's stylesheet reads: their values must be in the token block */
+  tokens: string[]
+  /** every canvas token whose appearance would change these blocks, made or not, so a
+   *  render that used them goes stale when one is created */
+  candidates: string[]
+}
+
+export interface UiSdkOptions {
+  /** the canvas's themes, for the bridge's per-theme blocks */
+  themes?: readonly string[]
+  /** an exported document's origin: its links and imports are absolute, so a saved file
+   *  loads them from the server rather than from `file://` */
+  origin?: string
+}
+
+/** The SDK's blocks for this document. `frameCompose` strips first, so stale blocks never
+ *  double. */
+export function uiSdkHead(html: string, tokens: readonly DesignToken[], options: UiSdkOptions = {}): UiSdkHead {
   const tags = uiSdkTagsUsed(stripUiSdkBlocks(html))
-  if (!tags.length) return ''
-  const bridge = tokenBridge(new Set(tokenNames))
+  if (!tags.length) return { html: '', tokens: [], candidates: [] }
+  const bridge = tokenBridge(tokens, options.themes ?? [])
+  const base = options.origin ? `${options.origin.replace(/\/+$/, '')}${UI_SDK_BASE}` : UI_SDK_BASE
   /* the version is in every URL: a pinned SDK upgrade is a new cache key, so a
      frame cannot be served a stylesheet or module from the one before it */
-  return [
-    `<link rel="stylesheet" ${DOOP_ATTR.uiSdk}="css" href="${UI_SDK_BASE}/web.css?v=${UI_SDK_VERSION}">`,
-    ...(bridge ? [`<style ${DOOP_ATTR.uiSdk}="tokens">\n${bridge}\n</style>`] : []),
+  const blocks = [
+    `<link rel="stylesheet" ${DOOP_ATTR.uiSdk}="css" href="${base}/web.css?v=${UI_SDK_VERSION}">`,
+    ...(bridge.css ? [`<style ${DOOP_ATTR.uiSdk}="tokens">\n${bridge.css}\n</style>`] : []),
     `<script type="module" ${DOOP_ATTR.uiSdk}="elements">\n${tags
-      .map((tag) => `import '${UI_SDK_BASE}/web/${tag}.js?v=${UI_SDK_VERSION}'`)
+      .map((tag) => `import '${base}/web/${tag}.js?v=${UI_SDK_VERSION}'`)
       .join('\n')}\n</script>`,
-  ].join('\n')
+  ]
+  return { html: blocks.join('\n'), tokens: bridge.tokens, candidates: bridge.candidates }
 }
 
 const UI_SDK_BLOCKS = new RegExp(

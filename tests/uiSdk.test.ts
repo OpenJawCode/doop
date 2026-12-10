@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { type DesignToken } from '../shared/designTokens.ts'
-import { composeFrame, sharedDependencies, stripSharedBlocks, syncUiSdkHead } from '../shared/frameCompose.ts'
-import { UI_SDK_BASE, UI_SDK_VERSION, stripUiSdkBlocks, uiSdkTagsUsed } from '../shared/uiSdk.ts'
+import { composeFrame, sharedDependencies, stripSharedBlocks } from '../shared/frameCompose.ts'
+import { UI_SDK_BASE, UI_SDK_VERSION, stripUiSdkBlocks, uiSdkHead, uiSdkTagsUsed } from '../shared/uiSdk.ts'
 
 /**
  * The UI SDK (`@ui-sdk/web`): a document that names a `ui-*` tag is composed with the
@@ -14,11 +14,14 @@ import { UI_SDK_BASE, UI_SDK_VERSION, stripUiSdkBlocks, uiSdkTagsUsed } from '..
 
 const frame = (body: string, head = '') => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`
 
-const resources = (tokens: DesignToken[]) => ({ tokens, themes: ['light'], components: [] })
+const resources = (tokens: DesignToken[] = [], themes: string[] = []) => ({ tokens, themes, components: [] })
 
 function token(name: string, value: string, order = 0): DesignToken {
   return { name, type: 'color', value, order, updatedAt: 0, updatedBy: 'test' }
 }
+
+const headOf = (tokens: DesignToken[], themes: string[] = []) =>
+  uiSdkHead(frame('<ui-switch></ui-switch>'), tokens, { themes })
 
 describe('uiSdkTagsUsed', () => {
   it('maps tags to element modules, longest family first', () => {
@@ -30,6 +33,10 @@ describe('uiSdkTagsUsed', () => {
     expect(uiSdkTagsUsed('<ui-tab value="a">A</ui-tab>')).toEqual(['tabs'])
   })
 
+  it('reads a tag the way the browser does: case-insensitively', () => {
+    expect(uiSdkTagsUsed('<UI-SWITCH></UI-SWITCH>')).toEqual(['switch'])
+  })
+
   it('finds nothing in a document without a ui- tag', () => {
     expect(uiSdkTagsUsed('<div class="ui-button">not a tag</div>')).toEqual([])
   })
@@ -39,14 +46,13 @@ describe('uiSdkTagsUsed', () => {
   })
 })
 
-describe('syncUiSdkHead', () => {
-  it('leaves a document that names no ui- tag exactly as it was', () => {
-    const html = frame('<p>plain</p>')
-    expect(syncUiSdkHead(html, [])).toBe(html)
+describe('uiSdkHead', () => {
+  it('leaves a document that names no ui- tag untouched', () => {
+    expect(uiSdkHead(frame('<p>plain</p>'), [])).toEqual({ html: '', tokens: [], candidates: [] })
   })
 
   it('puts the stylesheet, the token bridge and one import per module in the head', () => {
-    const html = syncUiSdkHead(frame('<ui-switch></ui-switch><ui-button>Go</ui-button>'), [
+    const { html } = uiSdkHead(frame('<ui-switch></ui-switch><ui-button>Go</ui-button>'), [
       token('--accent', '#f00'),
       token('--surface', '#fff'),
     ])
@@ -55,46 +61,74 @@ describe('syncUiSdkHead', () => {
     )
     expect(html).toContain(`import '${UI_SDK_BASE}/web/button.js?`)
     expect(html).toContain(`import '${UI_SDK_BASE}/web/switch.js?`)
-    /* the bridge is aliases to the canvas's tokens, so resolution stays per theme */
     expect(html).toContain('--ui-primary:var(--accent)')
     expect(html).toContain('--ui-background:var(--surface)')
   })
 
-  it('never doubles a block it put in, and takes a stale one out', () => {
-    const once = syncUiSdkHead(frame('<ui-switch></ui-switch>'), [])
-    const twice = syncUiSdkHead(once, [])
-    expect(twice).toBe(once)
-    /* a document that no longer names a tag loses the SDK again */
-    const withoutTag = syncUiSdkHead(once.replace('<ui-switch></ui-switch>', '<p>x</p>'), [])
-    expect(withoutTag).not.toContain(DOOP_ATTR.uiSdk)
+  it('addresses the SDK to the server when the document is saved as a file', () => {
+    const { html } = uiSdkHead(frame('<ui-button>Go</ui-button>'), [], { origin: 'https://doop.example/' })
+    expect(html).toContain('href="https://doop.example/ui-sdk/web.css?')
+    expect(html).toContain("import 'https://doop.example/ui-sdk/web/button.js?")
   })
 
-  it('does not override a canvas that already defines an SDK property', () => {
-    const html = syncUiSdkHead(frame('<ui-button>Go</ui-button>'), [
-      token('--ui-primary', '#f00'),
-      token('--accent', '#0f0'),
-    ])
-    expect(html).toContain(`<style ${DOOP_ATTR.uiSdk}="tokens">`)
-    expect(html).not.toContain('--ui-primary:var(--accent)')
+  it('declares the bridge per theme, as the canvas token block does', () => {
+    const { html } = uiSdkHead(frame('<ui-button>Go</ui-button>'), [token('--accent', '#f00')], {
+      themes: ['light', 'dark'],
+    })
+    /* on the root, `var(--accent)` would resolve there once and inherit down; a themed
+       subtree only gets the themed value when the alias is declared there too */
+    for (const selector of [
+      ':root{',
+      ':root[data-doop-theme="light"],[data-doop-theme="light"]{',
+      ':root[data-doop-theme="dark"],[data-doop-theme="dark"]{',
+    ]) {
+      expect(html).toContain(`${selector}--ui-primary:var(--accent)`)
+    }
+  })
+
+  it('lets a canvas that names an SDK property keep it, and reads its value', () => {
+    const { html, tokens } = uiSdkHead(frame('<ui-button>Go</ui-button>'), [token('--ui-primary', '#f00')])
+    expect(html).not.toContain('--ui-primary:var')
+    expect(tokens).toEqual(['--ui-primary'])
+  })
+
+  it('counts a bridge token the canvas does not have yet, so creating it re-renders', () => {
+    const { candidates } = headOf([])
+    expect(candidates).toContain('--accent')
+    expect(candidates).toContain('--ui-primary')
   })
 })
 
 describe('composeFrame with the SDK', () => {
   it('composes and strips back to the source', () => {
     const source = frame('<ui-checkbox default-checked></ui-checkbox>')
-    const composed = composeFrame(source, resources([token('accent', '#f00')]))
+    const composed = composeFrame(source, resources([token('--accent', '#f00')]))
     expect(composed.html).toContain(`import '${UI_SDK_BASE}/web/checkbox.js?`)
     expect(stripSharedBlocks(composed.html)).toBe(source)
   })
 
-  it('counts a token the bridge reads as a dependency', () => {
-    const deps = sharedDependencies(frame('<ui-button>Go</ui-button>'), resources([token('accent', '#f00')]))
+  it('writes the value of a token the SDK reads into the token block', () => {
+    const composed = composeFrame(frame('<ui-button>Go</ui-button>'), resources([token('--ui-primary', '#f00')]))
+    expect(composed.html).toContain('--ui-primary:#f00')
+  })
+
+  it('renders differently once a token the bridge would take is created', () => {
+    const source = frame('<ui-button>Go</ui-button>')
+    const before = composeFrame(source, resources()).html
+    const after = composeFrame(source, resources([token('--accent', '#f00')])).html
+    expect(after).not.toBe(before)
+  })
+
+  it('counts every token the bridge would take as a dependency', () => {
+    const deps = sharedDependencies(frame('<ui-button>Go</ui-button>'), resources([token('--accent', '#f00')]))
     expect(deps.tokens).toContain('--accent')
+    expect(deps.tokens).toContain('--ui-primary')
+    expect(deps.tokens).toContain('--surface')
   })
 
   it('composes the same document from a source and from a composed one', () => {
     const source = frame('<ui-switch default-checked></ui-switch>')
-    const res = resources([token('accent', '#f00')])
+    const res = resources([token('--accent', '#f00')], ['light'])
     const once = composeFrame(source, res).html
     expect(composeFrame(once, res).html).toBe(once)
   })
