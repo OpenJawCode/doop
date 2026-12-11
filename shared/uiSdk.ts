@@ -146,6 +146,12 @@ const TOKEN_ROLES: readonly (readonly [string, ...string[]])[] = [
   ['--ui-line-height', '--leading', '--line-height'],
 ]
 
+/** Every canvas token the bridge can read, role names included: what a legacy connection
+ *  has to be sent a frame again for, though the frame's source names none of them. */
+export const UI_SDK_BRIDGE_NAMES: ReadonlySet<string> = new Set(
+  TOKEN_ROLES.flatMap(([role, ...sources]) => [role, ...sources]),
+)
+
 interface Bridge {
   css: string
   /** canvas tokens whose values the linked stylesheet reads through the bridge */
