@@ -210,7 +210,7 @@ export function composeFrame(source: string, resources: FrameResources, options:
   if (options.partial && !topSettled(source)) return { html: source, shared: '' }
   /* from the source every time: a token block the document already carries would
      otherwise keep the place it has, and the result depend on what was there */
-  const design = stripUiSdkBlocks(stripTokenBlocks(source))
+  const design = stripTokenBlocks(source)
   const defs = componentsUsedBy(design, resources.components)
   /* the SDK's bridge names tokens too, so it goes in before the token values are read,
      and the ones it reads without the document naming them are added to the block */
@@ -235,7 +235,7 @@ export function sharedDependencies(
   source: string,
   resources: FrameResources,
 ): { tokens: string[]; components: string[] } {
-  const design = stripUiSdkBlocks(stripTokenBlocks(source))
+  const design = stripTokenBlocks(source)
   const defs = componentsUsedBy(design, resources.components)
   const sdk = syncUiSdkHead(syncComponentHead(design, defs), resources)
   const tokens = new Set(tokensUsedBy(sdk.html, resources.tokens).map((token) => token.name))

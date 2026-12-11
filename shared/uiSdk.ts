@@ -167,8 +167,10 @@ function tokenBridge(tokens: readonly DesignToken[], themes: readonly string[]):
       reads.push(role)
       continue
     }
-    candidates.push(...sources)
     const source = sources.find((name) => names.has(name))
+    /* only a name ahead of the winner can change the bridge: one after it would lose
+       again, so creating it is no reason to compose the frame anew */
+    candidates.push(...sources.slice(0, source ? sources.indexOf(source) + 1 : sources.length))
     if (!source) continue
     reads.push(source)
     aliases.push(`${role}:var(${source})`)

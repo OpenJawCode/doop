@@ -97,6 +97,14 @@ describe('uiSdkHead', () => {
     expect(candidates).toContain('--accent')
     expect(candidates).toContain('--ui-primary')
   })
+
+  it('leaves out a source that would lose to the one the bridge already reads', () => {
+    /* --surface wins for the background, so creating --bg cannot change the document */
+    const { candidates } = headOf([token('--surface', '#fff')])
+    expect(candidates).toContain('--surface')
+    expect(candidates).not.toContain('--bg')
+    expect(candidates).not.toContain('--background')
+  })
 })
 
 describe('composeFrame with the SDK', () => {
