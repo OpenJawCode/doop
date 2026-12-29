@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parse } from 'parse5'
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { extractComponentCss, unmatchedSelectors } from '../shared/componentCss.ts'
+import { elementIs } from '../shared/parse5Select.ts'
 
 /*
  * A state the main is not in when it is made (`[open]` on a `<details>`, an `.is-on` class a
@@ -84,6 +85,29 @@ describe('a main taking rules for states it is not in yet', () => {
     expect(css).toContain('.toggle.is-on')
     expect(css).toContain(`${combinator} .menu`)
     expect(unmatchedSelectors(sheet, root)).toEqual([])
+  })
+
+  it.each(['+', '~'])('does not scope a %s sibling state onto a matching sibling outside the main', (combinator) => {
+    const sheet = `.card.is-on ${combinator} .card { color: lime }`
+    const root = mainIn(frame('<div class="card" data-main></div><div class="card" data-outside></div>'))
+    const { css } = extractComponentCss(sheet, root, 'cmp')
+    const rule = css.split('\n').find((line) => line.includes('color: lime'))!
+    const selectors = rule
+      .slice(0, rule.indexOf('{'))
+      .split(',')
+      .map((selector) => selector.trim())
+    expect(selectors.length).toBeGreaterThan(0)
+    const doc = parse(
+      `${frame('<div class="card is-on" data-doop-instance="cmp"></div><div class="card" data-outside></div>')}`,
+    )
+    let outside: Tree.Element | undefined
+    const stack: Tree.Node[] = [doc]
+    for (let node = stack.pop(); node; node = stack.pop()) {
+      if ('tagName' in node && node.attrs.some((attr) => attr.name === 'data-outside')) outside = node
+      if ('childNodes' in node) stack.push(...node.childNodes)
+    }
+    expect(outside).toBeDefined()
+    for (const selector of selectors) expect(elementIs(outside!, selector)).toBe(false)
   })
 
   it('still drops a rule for something the main does not have', () => {
