@@ -73,6 +73,19 @@ describe('a main taking rules for states it is not in yet', () => {
     expect(rawCss).not.toContain('.page')
   })
 
+  it.each(['~', '+'])('keeps a %s sibling state condition instead of dropping the left side', (combinator) => {
+    const sheet = `.menu { display: none }\n.toggle.is-on ${combinator} .menu { display: block }`
+    const root = mainIn(
+      frame('<div class="nav" data-main><button class="toggle">Menu</button><div class="menu">Link</div></div>'),
+    )
+    const { css, rawCss } = extractComponentCss(sheet, root, 'cmp')
+    expect(rawCss).toContain(`.toggle.is-on ${combinator} .menu {`)
+    expect(rawCss).not.toMatch(/(^|\n)\.menu\s*\{\s*display: block/)
+    expect(css).toContain('.toggle.is-on')
+    expect(css).toContain(`${combinator} .menu`)
+    expect(unmatchedSelectors(sheet, root)).toEqual([])
+  })
+
   it('still drops a rule for something the main does not have', () => {
     const sheet = '.other.is-on .light { color: red }\n.panel[open] .light { color: red }'
     const root = mainIn(frame('<div class="card" data-main><span class="light"></span></div>'))
