@@ -69,6 +69,24 @@ export function prepareWrite(
   return recordPrepared(canvasId, frameId, by, prepared, carried)
 }
 
+/** What a removed-instance note is about: the frame (id and name) and, when a component
+ *  change drove the write, the component, so an agent reading it knows where to look. */
+function withFrameOrigin<Prepared extends Omit<PreparedHtml, 'html'>>(
+  frameId: string,
+  prepared: Prepared,
+  issues: ComponentIssue[],
+): ComponentIssue[] {
+  if (!issues.some((issue) => issue.code === 'instance_removed')) return issues
+  const frame = store.getFrame(frameId)
+  const where = frame ? `in frame “${frame.name}” (${frame.id})` : `in frame ${frameId}`
+  const updating = prepared.changed.length
+    ? ` after updating ${prepared.changed.map((def) => `“${def.name}”`).join(', ')}`
+    : ''
+  return issues.map((issue) =>
+    issue.code === 'instance_removed' ? { ...issue, message: `${where}${updating}: ${issue.message}` } : issue,
+  )
+}
+
 export function recordPrepared<Prepared extends Omit<PreparedHtml, 'html'>>(
   canvasId: string,
   frameId: string,
@@ -76,7 +94,7 @@ export function recordPrepared<Prepared extends Omit<PreparedHtml, 'html'>>(
   prepared: Prepared,
   carried: readonly ComponentIssue[] = [],
 ) {
-  const issues = dedupeIssues([...carried, ...prepared.issues])
+  const issues = withFrameOrigin(frameId, prepared, dedupeIssues([...carried, ...prepared.issues]))
   if (issues.length) setKey(componentIssues, frameId, issues)
   else dropKey(componentIssues, frameId)
   /* no new revision, so no propagation either: only "Go to main" needs to hear of it */
