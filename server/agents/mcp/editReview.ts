@@ -2,61 +2,37 @@ import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { parse } from '../../canvas/workBudget.ts'
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 
-/* Values that change how the frame looks or lays out. Other attributes (href, data-* metadata,
-   a component prop such as a label) are treated as copy/metadata: changing only their value
-   does not ask for a fresh visual review. */
-const VISUAL_ATTRS = new Set([
-  'style',
-  'class',
-  'width',
-  'height',
-  'viewbox',
-  'd',
-  'fill',
-  'stroke',
-  'stroke-width',
-  'stroke-dasharray',
-  'stroke-linecap',
-  'stroke-linejoin',
-  'opacity',
-  'fill-opacity',
-  'stroke-opacity',
-  'transform',
-  'cx',
-  'cy',
-  'r',
-  'rx',
-  'ry',
-  'x',
-  'y',
-  'x1',
-  'y1',
-  'x2',
-  'y2',
-  'points',
-  'offset',
-  'stop-color',
-  'stop-opacity',
-  'src',
-  'srcset',
-  'poster',
-  'dir',
-  'hidden',
-  'open',
-  'checked',
-  'selected',
-  'disabled',
-  'multiple',
-  'span',
-  'colspan',
-  'rowspan',
-  'font-size',
-  'font-weight',
-  'font-family',
-  'size',
-  'color',
-  'bgcolor',
-  'component',
+/* Attribute values that are copy, navigation or metadata: changing only one does not ask for a
+   fresh visual review. Every other attribute is treated as visual, so a rendering attribute this
+   list does not know about (an input's type, SVG stroke-dashoffset, …) still asks for review. */
+const COPY_ATTRS = new Set([
+  'placeholder',
+  'value',
+  'alt',
+  'title',
+  'aria-label',
+  'aria-description',
+  'aria-valuetext',
+  'aria-roledescription',
+  'target',
+  'rel',
+  'download',
+  'ping',
+  'hreflang',
+  'referrerpolicy',
+  'autocomplete',
+  'autocapitalize',
+  'spellcheck',
+  'inputmode',
+  'enterkeyhint',
+  'tabindex',
+  'accesskey',
+  'draggable',
+  'contenteditable',
+  'id',
+  'name',
+  'for',
+  'form',
 ])
 
 const NON_VISUAL_DOOP_ATTRS = new Set<string>([DOOP_ATTR.id, DOOP_ATTR.name, DOOP_ATTR.locked])
@@ -64,10 +40,13 @@ const NON_VISUAL_DOOP_ATTRS = new Set<string>([DOOP_ATTR.id, DOOP_ATTR.name, DOO
 /** Text in these elements is code or styles, not copy: a change there can change the look. */
 const RAW_TEXT = new Set(['style', 'script'])
 
-function visualValue(name: string): boolean {
+function visualValue(name: string, tag?: string): boolean {
   const attr = name.toLowerCase()
-  if (VISUAL_ATTRS.has(attr)) return true
-  return attr.startsWith('data-doop-') && !NON_VISUAL_DOOP_ATTRS.has(attr)
+  if (attr.startsWith('data-doop-')) return !NON_VISUAL_DOOP_ATTRS.has(attr)
+  if (attr.startsWith('data-')) return false
+  /* an anchor's href is navigation; a stylesheet link, use or image href changes the render */
+  if (attr === 'href') return tag === 'link' || tag === 'use' || tag === 'image' || tag === 'feimage'
+  return !COPY_ATTRS.has(attr)
 }
 
 function signature(html: string): string {
@@ -85,7 +64,7 @@ function signature(html: string): string {
       const attrs = [...(element.attrs ?? [])].sort((a, b) => a.name.localeCompare(b.name))
       for (const attr of attrs) {
         parts.push(' ', attr.name)
-        if (visualValue(attr.name)) parts.push('=', JSON.stringify(attr.value))
+        if (visualValue(attr.name, element.tagName)) parts.push('=', JSON.stringify(attr.value))
       }
       parts.push('>')
     }
@@ -108,8 +87,14 @@ function signature(html: string): string {
  * inline styles, classes, layout/visual attributes) do. Changing text content or the values of
  * ordinary attributes (href, data-* metadata, a component prop label) does not.
  */
+/* Parsing both full documents synchronously in the MCP handler is fine for ordinary frames but
+   would stall unrelated requests on a very large one (whose edit itself already runs on a
+   worker). Above this size the answer is conservatively yes, without parsing. */
+const MAX_SYNC_SIGNATURE_CHARS = 64 * 1024
+
 export function editNeedsReview(beforeHtml: string, afterHtml: string): boolean {
   if (beforeHtml === afterHtml) return false
+  if (beforeHtml.length > MAX_SYNC_SIGNATURE_CHARS || afterHtml.length > MAX_SYNC_SIGNATURE_CHARS) return true
   try {
     return signature(beforeHtml) !== signature(afterHtml)
   } catch {
