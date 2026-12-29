@@ -4,6 +4,7 @@ vi.mock('../server/db/persist.ts', async () => (await import('./support/persistS
 
 const { store } = await import('../server/canvas/store.ts')
 const { transaction } = await import('../server/db/writes/journal.ts')
+const { canvasPages } = await import('../shared/pages.ts')
 
 let canvasId: string
 
@@ -28,6 +29,12 @@ describe('frame lookup by id', () => {
     expect(copy).toBeDefined()
     for (const frame of copy!.frames) expect(store.getFrame(frame.id)).toBe(frame)
     expect(store.getFrame(frames[0]!.id)).toBe(frames[0])
+
+    const page = canvasPages(store.getCanvas(canvasId)!)[0]!
+    const pageCopy = await store.duplicatePage(canvasId, page.id, 'Ada')
+    expect(pageCopy).toBeDefined()
+    expect(pageCopy!.frames.length).toBe(frames.length)
+    for (const frame of pageCopy!.frames) expect(store.getFrame(frame.id)).toBe(frame)
   })
 
   it('forgets a deleted frame and brings it back with the same identity on rollback', () => {
