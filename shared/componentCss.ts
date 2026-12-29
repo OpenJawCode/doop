@@ -602,13 +602,16 @@ function cssVarsIn(text: string): string[] {
 
 /* blocks the server writes into every frame after the components pass: not a design's own rules,
    and reading them back would freeze a token's value into a component and bump it on the next save */
-/* a component's source block is that component's own CSS (`componentSourceCss`), not the page's */
+/* a component's source block is that component's own CSS (`componentSourceCss`), not the page's.
+   A carried block belongs to the frame's pasted layers and must not be folded into a component on
+   every re-extraction (#613). */
 const MANAGED_STYLE_ATTRS = new Set<string>([
   DOOP_ATTR.componentCss,
   DOOP_ATTR.detachedCss,
   DOOP_ATTR.tokens,
   DOOP_ATTR.fonts,
   DOOP_ATTR.componentSource,
+  DOOP_ATTR.carried,
 ])
 
 /** Everything in a frame's own stylesheets (never another component's copy, nor a managed block). */
