@@ -1,12 +1,10 @@
 import { memo, useLayoutEffect, useMemo } from 'react'
 import type { Frame } from '../../../shared/types'
-import { usePageCanvas } from '../../lib/pages'
+import { usePageFramesIgnoringBoxes } from '../../lib/pages'
 import { useStore } from '../../lib/store'
 import { FrameFailed, FrameView, HiddenFrameView } from '../FrameView'
 import { ErrorBoundary } from '../ui/error-boundary'
 import { Pressable } from '../ui/pressable'
-
-const NO_FRAMES: Frame[] = []
 
 /* the order frames mount in: creation, then id (frames copied together
    share a creation time), neither of which ever changes */
@@ -25,7 +23,7 @@ export const FrameStack = memo(function FrameStack({
   /** told the frames once their boxes are in (useParkedFrames) */
   onDrawn: (frames: readonly Frame[]) => void
 }) {
-  const frames = usePageCanvas()?.frames ?? NO_FRAMES
+  const frames = usePageFramesIgnoringBoxes()
   const pending = useStore((s) => s.pendingFrames)
   useLayoutEffect(() => onDrawn(frames), [frames, onDrawn])
   const mounted = useMemo(() => [...frames].sort(byCreation), [frames])

@@ -1,6 +1,7 @@
 import { memo, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import { useCanvasFrame } from '../lib/pages'
 import { isCanvasElement } from '../lib/drawing'
 import { cn } from '../lib/utils'
 import { useElementMove } from './frame/useElementMove'
@@ -25,7 +26,7 @@ export { FrameFailed, HiddenFrameView } from './frame/FrameFallbacks'
    `--zoom` CSS variable the Stage sets, so a viewport change never re-renders
    this component — memo holds as long as the frame and layout zoom are unchanged. */
 export const FrameView = memo(function FrameView({
-  frame,
+  frame: snapshot,
   stack,
   layoutZoom,
   onFollowLink,
@@ -36,6 +37,9 @@ export const FrameView = memo(function FrameView({
   layoutZoom: number
   onFollowLink?: (source: Frame, href: string) => void
 }) {
+  /* FrameStack ignores box-only changes, so it does not redraw the whole page
+     on every drag step; the moved frame still sees its own current box here. */
+  const frame = useCanvasFrame(snapshot.id, snapshot)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)

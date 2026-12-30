@@ -177,6 +177,26 @@ describe.skipIf(!findBrowserPath())('animations while the canvas zooms', { timeo
     await expect.poll(paused, { timeout: 2_000 }).toBe(false)
   })
 
+  it('holds a frame parked off the stage until it comes back', async () => {
+    const far: Frame = { ...FRAME, id: 'far', name: 'Far', x: 5000 }
+    await seed([FRAME, far])
+    const offscreen = await frameDoc('Far')
+    await offscreen.waitForFunction(() => document.getAnimations().length === 2)
+    await expect.poll(() => clocks(offscreen), { timeout: 2_000 }).toMatchObject({ rates: [0, 0], svgPaused: true })
+    const stopped = await offscreen.evaluate(() => {
+      const css = document.getAnimations().find((a) => a instanceof CSSAnimation)!
+      return Number(css.currentTime)
+    })
+    await sleep(500)
+    expect(await clocks(offscreen)).toMatchObject({ rates: [0, 0], svgPaused: true })
+    expect((await clocks(offscreen)).css).toBeCloseTo(stopped, 3)
+    /* the camera moves onto it: back in the stage, it runs again */
+    await viewport(1, -4900)
+    await expect
+      .poll(() => clocks(offscreen), { timeout: 2_000, interval: 20 })
+      .toMatchObject({ rates: [1, 1], svgPaused: false })
+  })
+
   it('holds nothing while the canvas pans', async () => {
     await viewport(1, -200)
     await sleep(200)
