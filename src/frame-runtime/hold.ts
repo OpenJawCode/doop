@@ -29,6 +29,9 @@ function running(): Held {
 
 function holdNew(): void {
   if (!held) return
+  /* elements replaced while parked are gone: no need to resume them */
+  held.animations = held.animations.filter(({ animation }) => animation.playState !== 'idle')
+  held.svgs = held.svgs.filter((svg) => svg.isConnected)
   const added = running()
   held.animations.push(...added.animations)
   held.svgs.push(...added.svgs)
