@@ -1,15 +1,26 @@
 import { findInComparable } from './attrAngles.ts'
-import { compactDocument, escapeAttr, hostParsers, slotsOf, type EngineContext } from './componentEngine.ts'
-import type { ComponentDef, ComponentIssue } from './components.ts'
+import {
+  compactDocument,
+  contextOfDefs,
+  escapeAttr,
+  hostParsers,
+  kidsOf,
+  parseHtmlFragment,
+  stateFromUseAttrs,
+  useMarkup,
+  setAttr,
+  attrOf,
+  type EngineContext,
+} from './componentEngine.ts'
+import { USE_TAG, type ComponentDef, type ComponentIssue } from './components.ts'
 import { withTokenBlock, type DesignToken } from './designTokens.ts'
 import { editElement, type ElementChange, type ElementLeft } from './elementEdit.ts'
 import { isElementId } from './elementId.ts'
 import { decodeEscapedHtml, looksEscapedHtml } from './escapedHtml.ts'
 import { withFontFaces, type CustomFont } from './fonts.ts'
 import { htmlTokens } from './htmlTokens.ts'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { hostIconLinks } from './hostedIcons.ts'
-import { readValue } from './quotedValues.ts'
-import { withoutSlotKeys } from './slotKeys.ts'
 import { componentsUsedBy, composeFrameHtml, sourceOf, syncComponentHead } from './frameCompose.ts'
 import { contextFor, type FrameWriteStore, type PreparedHtml, type PrepareOptions } from './framePipeline.ts'
 import { fieldsAfter, isDesignChange, newFrameFields, type FrameFields, type PlacedFrame } from './frameFields.ts'
@@ -151,7 +162,7 @@ function useTagSpans(html: string): UseTagSpan[] {
   const spans: UseTagSpan[] = []
   const open: { start: number; openEnd: number }[] = []
   for (const token of htmlTokens(html)) {
-    if (token.kind !== 'tag' || token.name !== 'doop-use') continue
+    if (token.kind !== 'tag' || token.name !== USE_TAG) continue
     if (!token.closing) {
       if (html[token.end - 2] === '/') {
         spans.push({ start: token.start, end: token.end, openEnd: token.end, closeStart: token.end })
@@ -166,158 +177,73 @@ function useTagSpans(html: string): UseTagSpan[] {
   return spans
 }
 
-type UseAttr = { name: string; value: string }
+type Element = Tree.Element
 
-function decodeAttr(raw: string): string {
-  return readValue(raw) ?? raw
+function useElement(markup: string): Element | undefined {
+  const first = kidsOf(parseHtmlFragment(markup))[0]
+  return first && first.tagName === USE_TAG ? first : undefined
 }
 
-function tagAttrs(openTag: string, tag: string): UseAttr[] {
-  const body = openTag.replace(new RegExp(`^<${tag}\\b`, 'i'), '').replace(/\/?>$/, '')
-  const attrs: UseAttr[] = []
-  const pattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
-  for (const match of body.matchAll(pattern))
-    attrs.push({ name: match[1]!.toLowerCase(), value: decodeAttr(match[2] ?? match[3] ?? match[4] ?? '') })
-  return attrs
+function useId(el: Element): string | undefined {
+  return attrOf(el, 'id') ?? attrOf(el, 'data-doop-id')
 }
 
-function useAttrs(openTag: string): UseAttr[] {
-  return tagAttrs(openTag, 'doop-use')
-}
-
-const AUTO_USE_ATTRS = new Set(['id', 'data-doop-id', 'data-doop-part'])
-
-function componentOfUse(attrs: UseAttr[], components: readonly ComponentDef[]) {
-  const name = attrs.find((attr) => attr.name === 'component')?.value
-  if (!name) return undefined
-  return components.find((def) => def.name === name || def.id === name)
-}
-
-/** The slot pocket of an inner string, with slot keys dropped, or the unnamed content. */
-function splitInner(inner: string): { slots: Map<string, string>; unnamed: string } {
-  const tokens = [...htmlTokens(inner)]
-  const slots = new Map<string, string>()
-  let unnamed = ''
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!
-    if (token.kind === 'text' && !inner.slice(token.start, token.end).trim()) continue
-    if (token.kind === 'tag' && !token.closing && token.name === 'template') {
-      const open = inner.slice(token.start, token.end)
-      const attrs = tagAttrs(open, 'template')
-      const slotName = attrs.find((attr) => attr.name === 'slot')?.value
-      if (slotName !== undefined) {
-        let depth = 1
-        let j = i + 1
-        for (; j < tokens.length; j++) {
-          const next = tokens[j]!
-          if (next.kind !== 'tag' || next.name !== 'template') continue
-          if (inner.slice(next.start, next.end).match(/\/\s*>$/)) continue
-          if (next.closing) depth--
-          else depth++
-          if (depth === 0) break
-        }
-        if (j < tokens.length) {
-          const close = tokens[j]!
-          const content = inner.slice(token.end, close.start)
-          slots.set(slotName, (slots.get(slotName) ?? '') + content)
-          i = j
-          continue
-        }
-      }
-    }
-    unnamed += inner.slice(token.start, token.end)
-  }
-  return { slots, unnamed }
-}
-
-function sameInner(findInner: string, candidateInner: string, def: ComponentDef | undefined): boolean {
-  const find = splitInner(findInner)
-  const candidate = splitInner(candidateInner)
-  if (find.unnamed || candidate.unnamed) {
-    if (find.unnamed && candidate.unnamed) {
-      if (withoutSlotKeys(find.unnamed) !== withoutSlotKeys(candidate.unnamed)) return false
-    } else if (find.unnamed) {
-      const fallback = def ? slotsOf(def.template)[0]?.[1] : undefined
-      const key =
-        fallback !== undefined && candidate.slots.has(fallback)
-          ? fallback
-          : candidate.slots.size === 1
-            ? [...candidate.slots.keys()][0]
-            : undefined
-      if (key === undefined) return false
-      if (withoutSlotKeys(find.unnamed) !== withoutSlotKeys(candidate.slots.get(key)!)) return false
-      candidate.slots.delete(key)
-    } else {
-      const fallback = def ? slotsOf(def.template)[0]?.[1] : undefined
-      const key =
-        fallback !== undefined && find.slots.has(fallback)
-          ? fallback
-          : find.slots.size === 1
-            ? [...find.slots.keys()][0]
-            : undefined
-      if (key === undefined) return false
-      if (withoutSlotKeys(find.slots.get(key)!) !== withoutSlotKeys(candidate.unnamed)) return false
-      find.slots.delete(key)
-    }
-  }
-  if (find.slots.size !== candidate.slots.size) return false
-  for (const [name, content] of find.slots) {
-    const other = candidate.slots.get(name)
-    if (other === undefined || withoutSlotKeys(content) !== withoutSlotKeys(other)) return false
-  }
-  return true
-}
-
-/** Whether the two `<doop-use>` tags mean the same instance: same component, every prop the
- *  agent wrote present with the same value (or left at its default), no differing extras. */
-function sameUse(
-  find: UseAttr[],
-  candidate: UseAttr[],
-  components: readonly ComponentDef[],
-  findInner: string,
-  candidateInner: string,
-) {
-  const findDef = componentOfUse(find, components)
-  const candidateDef = componentOfUse(candidate, components)
-  if (!findDef || findDef.id !== candidateDef?.id) return false
-  const findId = find.find((attr) => attr.name === 'id' || attr.name === 'data-doop-id')?.value
-  const candidateId = candidate.find((attr) => attr.name === 'id' || attr.name === 'data-doop-id')?.value
-  if (findId !== undefined && candidateId !== findId) return false
-  const findAttrs = new Map(
-    find.filter((attr) => !AUTO_USE_ATTRS.has(attr.name)).map((attr) => [attr.name, attr.value]),
-  )
-  const candidateAttrs = new Map(
-    candidate.filter((attr) => !AUTO_USE_ATTRS.has(attr.name)).map((attr) => [attr.name, attr.value]),
-  )
-  if (findAttrs.get('component') !== candidateAttrs.get('component')) {
-    const named = (value: string | undefined) => components.find((def) => def.name === value || def.id === value)?.id
-    if (named(findAttrs.get('component')) !== named(candidateAttrs.get('component'))) return false
-  }
-  for (const [name, value] of findAttrs) {
-    if (name === 'component' || candidateAttrs.get(name) === value) continue
-    if (candidateAttrs.has(name)) return false
-    const prop = findDef.props.find((candidate) => candidate.name === name)
-    if (!prop || prop.default !== value) return false
-  }
-  for (const [name, value] of candidateAttrs) {
-    if (name === 'component' || findAttrs.has(name)) continue
-    const prop = findDef.props.find((candidate) => candidate.name === name)
-    if (!prop || prop.default !== value) return false
-  }
-  return sameInner(findInner, candidateInner, findDef)
-}
-
-function preserveUseId(replace: string, id: UseAttr): string {
-  const first = [...htmlTokens(replace)][0]
-  if (!first || first.kind !== 'tag' || first.closing || first.name !== 'doop-use' || first.start !== 0) return replace
-  const attrs = useAttrs(replace.slice(0, first.end))
-  if (attrs.some((attr) => attr.name === 'id' || attr.name === 'data-doop-id')) return replace
-  const open = replace.slice(0, first.end)
+/** The `<doop-use>` with an id where it has none, to keep the matched instance's id. */
+function withUseId(markup: string, value: string): string {
+  const first = [...htmlTokens(markup)][0]
+  if (!first || first.kind !== 'tag' || first.closing || first.name !== USE_TAG || first.start !== 0) return markup
+  const el = useElement(markup.slice(0, first.end))
+  if (!el || useId(el) !== undefined) return markup
+  const open = markup.slice(0, first.end)
   const body = open.slice(0, -1)
   const selfClosing = /\/\s*$/.test(body)
   const base = (selfClosing ? body.replace(/\/\s*$/, '') : body).replace(/\s*$/, '')
-  const added = `${base} ${id.name}="${escapeAttr(id.value)}"${selfClosing ? ' /' : ''}>`
-  return added + replace.slice(first.end)
+  return `${base} id="${escapeAttr(value)}"${selfClosing ? ' /' : ''}>` + markup.slice(first.end)
+}
+
+/** The instance's canonical `<doop-use>`: the engine's own read of the tag, with props at their
+ *  default left out, so two tags for the same instance compare equal. */
+function canonicalUse(
+  markup: string,
+  id: string,
+  components: readonly ComponentDef[],
+): { component: string; markup: string } | undefined {
+  const ctx = contextOfDefs(() => components)
+  const el = useElement(markup)
+  const ref = el ? attrOf(el, 'component') : undefined
+  const def = ref ? ctx.find(ref) : undefined
+  if (!el || !def) return undefined
+  setAttr(el, 'id', id)
+  const state = stateFromUseAttrs(el, def, ctx)
+  if (ctx.issues.length) return undefined
+  const props = state.overrides.props
+  if (props) {
+    const kept = Object.fromEntries(
+      Object.entries(props).filter(([name, value]) => {
+        const prop = def.props.find((candidate) => candidate.name === name)
+        return !(prop && prop.default !== undefined && prop.default === value)
+      }),
+    )
+    state.overrides = { ...state.overrides, ...(Object.keys(kept).length ? { props: kept } : { props: undefined }) }
+  }
+  return { component: def.id, markup: useMarkup(def.id, state, def, undefined, true) }
+}
+
+function sameUseTag(find: string, candidate: string, components: readonly ComponentDef[]): boolean {
+  const oldEl = useElement(find)
+  const candidateEl = useElement(candidate)
+  if (!oldEl || !candidateEl) return false
+  const oldId = useId(oldEl)
+  const candidateId = useId(candidateEl)
+  if (oldId !== undefined && oldId !== candidateId) return false
+  const id = [oldId, candidateId].find((value) => value !== undefined && isElementId(value)) ?? 'aaaaaa'
+  const old = canonicalUse(find, id, components)
+  const next = canonicalUse(candidate, id, components)
+  return !!old && !!next && old.component === next.component && old.markup === next.markup
+}
+
+function balancedUse(markup: string): string {
+  return /\/\s*>$/.test(markup) ? markup : `${markup}</${USE_TAG}>`
 }
 
 function editUseTag(
@@ -328,30 +254,23 @@ function editUseTag(
   components: readonly ComponentDef[],
 ): FrameEdit | undefined {
   const first = [...htmlTokens(find)][0]
-  if (!first || first.kind !== 'tag' || first.closing || first.name !== 'doop-use' || first.start !== 0)
-    return undefined
+  if (!first || first.kind !== 'tag' || first.closing || first.name !== USE_TAG || first.start !== 0) return undefined
   const openEnd = first.end
   const whole = useTagSpans(find).find((candidate) => candidate.start === 0 && candidate.end === find.length)
   if (!whole && find.length !== openEnd) return undefined
-  const findAttrs = useAttrs(find.slice(0, openEnd))
-  const findInner = whole ? find.slice(openEnd, whole.closeStart) : ''
+  const findMarkup = whole ? find : balancedUse(find)
   const matches = useTagSpans(form).filter((candidate) => {
-    const candidateInner = whole ? form.slice(candidate.openEnd, candidate.closeStart) : ''
-    return sameUse(
-      findAttrs,
-      useAttrs(form.slice(candidate.start, candidate.openEnd)),
-      components,
-      findInner,
-      candidateInner,
-    )
+    const candidateMarkup = whole
+      ? form.slice(candidate.start, candidate.end)
+      : balancedUse(form.slice(candidate.start, candidate.openEnd))
+    return sameUseTag(findMarkup, candidateMarkup, components)
   })
   if (!matches.length) return undefined
   if (matches.length > 1) return { problem: 'ambiguous', count: matches.length }
   const at = matches[0]!
-  const id = useAttrs(form.slice(at.start, at.openEnd)).find(
-    (attr) => attr.name === 'id' || attr.name === 'data-doop-id',
-  )
-  const replacement = id ? preserveUseId(replace, id) : replace
+  const candidateEl = useElement(form.slice(at.start, at.openEnd))
+  const id = candidateEl ? useId(candidateEl) : undefined
+  const replacement = id ? withUseId(replace, id) : replace
   const html = whole
     ? form.slice(0, at.start) + replacement + form.slice(at.end)
     : form.slice(0, at.start) + replacement + form.slice(at.openEnd)

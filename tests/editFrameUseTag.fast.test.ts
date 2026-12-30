@@ -5,6 +5,8 @@ import type { ComponentDef } from '../shared/components.ts'
 const button = {
   id: 'cbutton001',
   name: 'Button',
+  template:
+    '<button data-doop-part="root" data-doop-prop="data-tone:tone"><span data-doop-prop="label">Pair</span></button>',
   props: [
     { name: 'label', type: 'text' },
     { name: 'tone', type: 'enum', options: ['solid', 'ghost'], default: 'solid' },
@@ -14,6 +16,7 @@ const button = {
 const escaped = {
   id: 'cescaped01',
   name: 'Escaped',
+  template: '<span data-doop-part="root" data-doop-prop="label">A &amp; B</span>',
   props: [{ name: 'label', type: 'text', default: 'A & B' }],
 } as unknown as ComponentDef
 
