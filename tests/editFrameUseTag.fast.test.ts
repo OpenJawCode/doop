@@ -78,20 +78,27 @@ it('keeps the matched instance id when the replacement has none', () => {
 })
 
 it('compares escaped attribute values and escaped defaults', () => {
+  const replacement = '<doop-use component="Escaped" label="A &amp; C"></doop-use>'
   const value = matchFrameEdit(
-    forms('<doop-use component="Escaped" id="e1" label="A &amp; B"></doop-use>'),
+    forms('<doop-use component="Escaped" id="e10001" label="A &amp; B"></doop-use>'),
     '<doop-use component="Escaped" label="A & B"></doop-use>',
-    '<doop-use component="Escaped" tone="x"></doop-use>',
+    replacement,
     [escaped],
   )
-  expect(value).toEqual({ ok: true, html: '<doop-use component="Escaped" tone="x" id="e1"></doop-use>' })
+  expect(value).toEqual({
+    ok: true,
+    html: '<doop-use component="Escaped" label="A &amp; C" id="e10001"></doop-use>',
+  })
   const fallback = matchFrameEdit(
-    forms('<doop-use component="Escaped" id="e2"></doop-use>'),
+    forms('<doop-use component="Escaped" id="e20002"></doop-use>'),
     '<doop-use component="Escaped" label="A &amp; B"></doop-use>',
-    '<doop-use component="Escaped" tone="x"></doop-use>',
+    replacement,
     [escaped],
   )
-  expect(fallback).toEqual({ ok: true, html: '<doop-use component="Escaped" tone="x" id="e2"></doop-use>' })
+  expect(fallback).toEqual({
+    ok: true,
+    html: '<doop-use component="Escaped" label="A &amp; C" id="e20002"></doop-use>',
+  })
 })
 
 it('matches slot children after Doop wraps them in slot templates', () => {
