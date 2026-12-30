@@ -6,7 +6,9 @@ import { editElement, type ElementChange, type ElementLeft } from './elementEdit
 import { isElementId } from './elementId.ts'
 import { decodeEscapedHtml, looksEscapedHtml } from './escapedHtml.ts'
 import { withFontFaces, type CustomFont } from './fonts.ts'
+import { htmlTokens } from './htmlTokens.ts'
 import { hostIconLinks } from './hostedIcons.ts'
+import { withoutSlotKeys } from './slotKeys.ts'
 import { componentsUsedBy, composeFrameHtml, sourceOf, syncComponentHead } from './frameCompose.ts'
 import { contextFor, type FrameWriteStore, type PreparedHtml, type PrepareOptions } from './framePipeline.ts'
 import { fieldsAfter, isDesignChange, newFrameFields, type FrameFields, type PlacedFrame } from './frameFields.ts'
@@ -133,7 +135,123 @@ function editInForms(forms: FrameForms, find: string, replace: string, component
     const lost = form === composed && sourceOf(html, components) === sourceOf(form, components)
     return lost && find !== replace ? { problem: 'supplied' } : { html }
   }
+  /* an agent's own `<doop-use>` text: Doop adds an id, sorts its props and may leave out a
+     default, so the exact tag it wrote is no longer a substring of the rewritten one */
+  for (const form of all) {
+    const edit = editUseTag(form, form === composed, find, replace, components)
+    if (edit) return edit
+  }
   return { problem: 'not_found' }
+}
+
+type UseTagSpan = { start: number; end: number; openEnd: number; closeStart: number }
+
+function useTagSpans(html: string): UseTagSpan[] {
+  const spans: UseTagSpan[] = []
+  const open: { start: number; openEnd: number }[] = []
+  for (const token of htmlTokens(html)) {
+    if (token.kind !== 'tag' || token.name !== 'doop-use') continue
+    if (!token.closing) {
+      if (html[token.end - 2] === '/') {
+        spans.push({ start: token.start, end: token.end, openEnd: token.end, closeStart: token.end })
+      } else {
+        open.push({ start: token.start, openEnd: token.end })
+      }
+      continue
+    }
+    const started = open.pop()
+    if (started) spans.push({ ...started, end: token.end, closeStart: token.start })
+  }
+  return spans
+}
+
+type UseAttr = { name: string; value: string }
+
+function useAttrs(openTag: string): UseAttr[] {
+  const body = openTag.replace(/^<doop-use\b/i, '').replace(/\/?>$/, '')
+  const attrs: UseAttr[] = []
+  const pattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+  for (const match of body.matchAll(pattern))
+    attrs.push({ name: match[1]!.toLowerCase(), value: match[2] ?? match[3] ?? match[4] ?? '' })
+  return attrs
+}
+
+const AUTO_USE_ATTRS = new Set(['id', 'data-doop-id', 'data-doop-part'])
+
+function componentOfUse(attrs: UseAttr[], components: readonly ComponentDef[]) {
+  const name = attrs.find((attr) => attr.name === 'component')?.value
+  if (!name) return undefined
+  return components.find((def) => def.name === name || def.id === name)
+}
+
+/** Whether the two `<doop-use>` tags mean the same instance: same component, every prop the
+ *  agent wrote present with the same value (or left at its default), no differing extras. */
+function sameUse(
+  find: UseAttr[],
+  candidate: UseAttr[],
+  components: readonly ComponentDef[],
+  findInner: string,
+  candidateInner: string,
+) {
+  if (withoutSlotKeys(findInner) !== withoutSlotKeys(candidateInner)) return false
+  const findDef = componentOfUse(find, components)
+  const candidateDef = componentOfUse(candidate, components)
+  if (!findDef || findDef.id !== candidateDef?.id) return false
+  const findId = find.find((attr) => attr.name === 'id' || attr.name === 'data-doop-id')?.value
+  const candidateId = candidate.find((attr) => attr.name === 'id' || attr.name === 'data-doop-id')?.value
+  if (findId !== undefined && candidateId !== findId) return false
+  const findAttrs = new Map(
+    find.filter((attr) => !AUTO_USE_ATTRS.has(attr.name)).map((attr) => [attr.name, attr.value]),
+  )
+  const candidateAttrs = new Map(
+    candidate.filter((attr) => !AUTO_USE_ATTRS.has(attr.name)).map((attr) => [attr.name, attr.value]),
+  )
+  if (findAttrs.get('component') !== candidateAttrs.get('component')) {
+    const named = (value: string | undefined) => components.find((def) => def.name === value || def.id === value)?.id
+    if (named(findAttrs.get('component')) !== named(candidateAttrs.get('component'))) return false
+  }
+  for (const [name, value] of findAttrs) {
+    if (name === 'component' || candidateAttrs.get(name) === value) continue
+    if (candidateAttrs.has(name)) return false
+    const prop = findDef.props.find((candidate) => candidate.name === name)
+    if (!prop || prop.default !== value) return false
+  }
+  for (const [name, value] of candidateAttrs) {
+    if (name === 'component' || findAttrs.has(name)) continue
+    const prop = findDef.props.find((candidate) => candidate.name === name)
+    if (!prop || prop.default !== value) return false
+  }
+  return true
+}
+
+function editUseTag(
+  form: string,
+  fromComposed: boolean,
+  find: string,
+  replace: string,
+  components: readonly ComponentDef[],
+): FrameEdit | undefined {
+  const findSpans = useTagSpans(find)
+  const span = findSpans.find((candidate) => candidate.start === 0 && candidate.end === find.length)
+  if (!span) return undefined
+  const findAttrs = useAttrs(find.slice(0, span.openEnd))
+  const findInner = find.slice(span.openEnd, span.closeStart)
+  const matches = useTagSpans(form).filter((candidate) => {
+    const candidateInner = form.slice(candidate.openEnd, candidate.closeStart)
+    return sameUse(
+      findAttrs,
+      useAttrs(form.slice(candidate.start, candidate.openEnd)),
+      components,
+      findInner,
+      candidateInner,
+    )
+  })
+  if (!matches.length) return undefined
+  if (matches.length > 1) return { problem: 'ambiguous', count: matches.length }
+  const at = matches[0]!
+  const html = form.slice(0, at.start) + replace + form.slice(at.end)
+  const lost = fromComposed && sourceOf(html, components) === sourceOf(form, components)
+  return lost && find !== replace ? { problem: 'supplied' } : { html }
 }
 
 /* ------------------------------------------------------------------ */
