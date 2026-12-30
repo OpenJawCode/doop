@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'parse5'
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { extractComponentCss, frameStylesheets, unmatchedSelectors } from '../shared/componentCss.ts'
+import { extractComponentCss, frameCarriedCss, frameStylesheets, unmatchedSelectors } from '../shared/componentCss.ts'
 
 /*
  * A state the main is not in when it is made (`[open]` on a `<details>`, an `.is-on` class a
@@ -26,9 +26,24 @@ describe('a main taking rules for states it is not in yet', () => {
   it('does not fold a frame carried stylesheet into the component css', () => {
     const carried = ':is([data-doop-carried-scope="s"], [data-doop-carried-scope="s"] *):is(.card) { color: red; }'
     const html = `<!doctype html><html><head><style data-doop-carried="">${carried}</style></head><body><div class="card" data-doop-carried-scope="s" data-main><h2>Hi</h2></div></body></html>`
+    expect(frameStylesheets(html)).not.toContain('color: red')
+    expect(frameCarriedCss(html)).toContain('color: red')
     const { css, rawCss } = extractComponentCss(frameStylesheets(html), mainIn(html), 'cmp')
     expect(css).not.toContain('color: red')
     expect(rawCss).not.toContain('color: red')
+  })
+
+  it('keeps only the pasted layer rules of this main when carried styles are migrated', () => {
+    const carried = [
+      ':is([data-doop-carried-scope="s"], [data-doop-carried-scope="s"] *):is(.card) { color: red; }',
+      ':is([data-doop-carried-scope="other"], [data-doop-carried-scope="other"] *):is(.card) { color: green; }',
+    ].join('\n')
+    const html = `<!doctype html><html><head><style data-doop-carried="">${carried}</style></head><body><div class="card" data-doop-carried-scope="s" data-main><h2>Hi</h2></div></body></html>`
+    const { css, rawCss } = extractComponentCss('', mainIn(html), 'cmp', [], undefined, carried)
+    expect(rawCss).toContain('color: red')
+    expect(rawCss).not.toContain('color: green')
+    expect(css).toContain('color: red')
+    expect(css).not.toContain('color: green')
   })
 
   it('keeps an attribute state on its root, as a condition', () => {

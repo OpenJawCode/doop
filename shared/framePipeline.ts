@@ -1,6 +1,12 @@
 import { serializeOuter } from 'parse5'
 import { sameMarkup, sameMarkupList } from './attrAngles.ts'
-import { componentSourceCss, extractComponentCss, frameHeadTags, frameStylesheets } from './componentCss.ts'
+import {
+  componentSourceCss,
+  extractComponentCss,
+  frameCarriedCss,
+  frameHeadTags,
+  frameStylesheets,
+} from './componentCss.ts'
 import {
   attrOf,
   contextOfDefs,
@@ -31,6 +37,7 @@ import {
 import { componentClosure, sourceOf } from './frameCompose.ts'
 import type { FrameMap } from './frameMap.ts'
 import { hostIconLinks } from './hostedIcons.ts'
+import { placeInHead } from './htmlSlots.ts'
 import { refuseUnclosedUses } from './writeRefusal.ts'
 import { rendersWhole } from './frameRest.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
@@ -192,12 +199,15 @@ function prepareMains(
   const moved: ComponentDef[] = []
   const claimed = new Set<string>()
   const edits: { start: number; end: number; text: string }[] = []
+  const sourceBlocks: string[] = []
   /* each parses the whole frame, so once per call, not once per main: a frame
      holding hundreds of mains re-parsed itself hundreds of times per propagation */
   let sheetCache: string | undefined
+  let carriedCache: string | undefined
   let headCache: string[] | undefined
   let sourceCache: Map<string, string> | undefined
   const sheet = () => (sheetCache ??= frameStylesheets(html))
+  const carriedSheet = () => (carriedCache ??= frameCarriedCss(html))
   const sources = () => (sourceCache ??= componentSourceCss(html))
   /* in the URL form the frame is saved in, whatever form the main arrived in */
   const hosted = (text: string) => (store.iconOrigin ? hostIconLinks(text, store.iconOrigin) : text)
@@ -241,7 +251,14 @@ function prepareMains(
       continue
     }
     const variants = def.props.filter((prop) => prop.type === 'enum').map((prop) => `data-${prop.name}`)
-    const extracted = extractComponentCss(sheet(), found.el, id, variants, sources().get(id))
+    const own = sources().get(id)
+    const firstMain = def.rev === 0
+    const carried = firstMain ? carriedSheet() : undefined
+    if (firstMain && carried && own === undefined) {
+      const migrated = extractComponentCss('', found.el, id, variants, undefined, carried).rawCss.trim()
+      if (migrated) sourceBlocks.push(`<style ${DOOP_ATTR.componentSource}="${id}">\n${hosted(migrated)}\n</style>`)
+    }
+    const extracted = extractComponentCss(sheet(), found.el, id, variants, own, carried)
     const css = hosted(extracted.css)
     const rawCss = hosted(extracted.rawCss)
     const head = headTags()
@@ -274,7 +291,9 @@ function prepareMains(
     store.saveComponent(saved)
     moved.push(saved)
   }
-  return { html: edits.length ? splice(html, edits) : html, changed, moved }
+  let nextHtml = edits.length ? splice(html, edits) : html
+  if (sourceBlocks.length) nextHtml = placeInHead(nextHtml, `${sourceBlocks.join('\n')}\n`, 'end')
+  return { html: nextHtml, changed, moved }
 }
 
 /**

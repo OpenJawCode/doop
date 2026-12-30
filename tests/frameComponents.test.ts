@@ -80,6 +80,27 @@ const REDRAWN = {
   props: [{ name: 'title', type: 'text' as const }],
 }
 
+it('keeps a pasted layer’s carried styles on the component it makes, without folding them back on an edit', async () => {
+  const carried = [
+    ':is([data-doop-carried-scope="s"], [data-doop-carried-scope="s"] *):is(.card) { color: red; }',
+    ':is([data-doop-carried-scope="other"], [data-doop-carried-scope="other"] *):is(.card) { color: green; }',
+  ].join('\n')
+  const frame = screen(
+    `<!doctype html><html><head><style data-doop-carried="">${carried}</style></head><body><div class="card" data-doop-id="card01" data-doop-carried-scope="s"><h2>Title</h2></div></body></html>`,
+  )
+  const { component } = await make(frame)
+  expect(component.rawCss).toContain('color: red')
+  expect(component.rawCss).not.toContain('color: green')
+  expect(component.css).toContain('color: red')
+  expect(component.css).not.toContain('color: green')
+  const edited = component.rawCss!.replace('color: red', 'color: blue')
+  const updated = await update({ css: edited })
+  await propagation.whenIdle()
+  expect(updated.component.rawCss).toContain('color: blue')
+  expect(updated.component.rawCss).not.toContain('color: red')
+  expect(updated.component.rawCss!.match(/color: blue/g)).toHaveLength(1)
+})
+
 it('makes, changes, deletes and brings one back, and tells the room', async () => {
   const frame = screen()
   sent = []

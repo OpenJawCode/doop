@@ -628,6 +628,54 @@ export function frameStylesheets(html: string): string {
   return parts.reverse().join('\n')
 }
 
+/** The pasted layers' carried stylesheets, which `frameStylesheets` leaves out. */
+export function frameCarriedCss(html: string): string {
+  if (!html.includes(DOOP_ATTR.carried)) return ''
+  const doc = parse(html)
+  const parts: string[] = []
+  walkElements(doc, (el) => {
+    if (el.tagName !== 'style' || !el.attrs.some((attr) => attr.name === DOOP_ATTR.carried)) return
+    const text = el.childNodes[0]
+    if (text && 'value' in text) parts.push(text.value)
+  })
+  return parts.reverse().join('\n')
+}
+
+const CARRIED_SCOPE_ATTR = new RegExp(
+  `\\[\\s*${DOOP_ATTR.carriedScope}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\]\\s]+))\\s*\\]`,
+  'g',
+)
+
+const carriedScopeValues = (root: Element): Set<string> => {
+  const values = new Set<string>()
+  const stack: Element[] = [root]
+  for (let el = stack.pop(); el; el = stack.pop()) {
+    for (const attr of el.attrs) if (attr.name === DOOP_ATTR.carriedScope) values.add(attr.value)
+    for (const child of el.childNodes) if ('tagName' in child) stack.push(child)
+  }
+  return values
+}
+
+/** The carried rules that belong to this main's layer, never another pasted layer's. */
+function carriedNodesFor(nodes: CssNode[], root: Element): CssNode[] {
+  const allowed = carriedScopeValues(root)
+  const filter = (list: CssNode[]): CssNode[] =>
+    list.flatMap((node): CssNode[] => {
+      if (node.kind === 'group') {
+        const inner = filter(node.nodes)
+        return inner.length ? [{ ...node, nodes: inner }] : []
+      }
+      if (node.kind !== 'rule') return [node]
+      const selectors = selectorsOf(node.selector).filter((selector) =>
+        [...selector.matchAll(CARRIED_SCOPE_ATTR)].every((match) =>
+          allowed.has(match[1] ?? match[2] ?? match[3] ?? ''),
+        ),
+      )
+      return selectors.length ? [{ ...node, selector: selectors.join(', ') }] : []
+    })
+  return filter(nodes)
+}
+
 /** Font and framework tags from a frame's head: a design can rely on them without any rule saying so.
  *  What another component brought, and the hosted-font link the server keeps, are not the design's own. */
 export function frameHeadTags(html: string): string[] {
@@ -660,10 +708,11 @@ export function extractComponentCss(
   componentId: string,
   variantAttrs: string[] = [],
   own?: string,
+  carriedSheet?: string,
 ): ExtractedCss {
   const scope = `[${DOOP_ATTR.instance}="${componentId}"]`
   const tokens = mainTokens(root, variantAttrs)
-  const pageNodes = parseCss(sheet)
+  const pageNodes = [...parseCss(sheet), ...(carriedSheet ? carriedNodesFor(parseCss(carriedSheet), root) : [])]
   const ownNodes = own === undefined ? [] : parseCss(own)
   /* document rules, @keyframes and @font-face are read from both */
   const nodes = [...pageNodes, ...ownNodes]
