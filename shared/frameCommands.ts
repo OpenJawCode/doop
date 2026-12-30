@@ -1,5 +1,5 @@
 import { findInComparable } from './attrAngles.ts'
-import { compactDocument, hostParsers, type EngineContext } from './componentEngine.ts'
+import { compactDocument, escapeAttr, hostParsers, slotsOf, type EngineContext } from './componentEngine.ts'
 import type { ComponentDef, ComponentIssue } from './components.ts'
 import { withTokenBlock, type DesignToken } from './designTokens.ts'
 import { editElement, type ElementChange, type ElementLeft } from './elementEdit.ts'
@@ -8,6 +8,7 @@ import { decodeEscapedHtml, looksEscapedHtml } from './escapedHtml.ts'
 import { withFontFaces, type CustomFont } from './fonts.ts'
 import { htmlTokens } from './htmlTokens.ts'
 import { hostIconLinks } from './hostedIcons.ts'
+import { readValue } from './quotedValues.ts'
 import { withoutSlotKeys } from './slotKeys.ts'
 import { componentsUsedBy, composeFrameHtml, sourceOf, syncComponentHead } from './frameCompose.ts'
 import { contextFor, type FrameWriteStore, type PreparedHtml, type PrepareOptions } from './framePipeline.ts'
@@ -167,13 +168,21 @@ function useTagSpans(html: string): UseTagSpan[] {
 
 type UseAttr = { name: string; value: string }
 
-function useAttrs(openTag: string): UseAttr[] {
-  const body = openTag.replace(/^<doop-use\b/i, '').replace(/\/?>$/, '')
+function decodeAttr(raw: string): string {
+  return readValue(raw) ?? raw
+}
+
+function tagAttrs(openTag: string, tag: string): UseAttr[] {
+  const body = openTag.replace(new RegExp(`^<${tag}\\b`, 'i'), '').replace(/\/?>$/, '')
   const attrs: UseAttr[] = []
   const pattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
   for (const match of body.matchAll(pattern))
-    attrs.push({ name: match[1]!.toLowerCase(), value: match[2] ?? match[3] ?? match[4] ?? '' })
+    attrs.push({ name: match[1]!.toLowerCase(), value: decodeAttr(match[2] ?? match[3] ?? match[4] ?? '') })
   return attrs
+}
+
+function useAttrs(openTag: string): UseAttr[] {
+  return tagAttrs(openTag, 'doop-use')
 }
 
 const AUTO_USE_ATTRS = new Set(['id', 'data-doop-id', 'data-doop-part'])
@@ -182,6 +191,81 @@ function componentOfUse(attrs: UseAttr[], components: readonly ComponentDef[]) {
   const name = attrs.find((attr) => attr.name === 'component')?.value
   if (!name) return undefined
   return components.find((def) => def.name === name || def.id === name)
+}
+
+/** The slot pocket of an inner string, with slot keys dropped, or the unnamed content. */
+function splitInner(inner: string): { slots: Map<string, string>; unnamed: string } {
+  const tokens = [...htmlTokens(inner)]
+  const slots = new Map<string, string>()
+  let unnamed = ''
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!
+    if (token.kind === 'text' && !inner.slice(token.start, token.end).trim()) continue
+    if (token.kind === 'tag' && !token.closing && token.name === 'template') {
+      const open = inner.slice(token.start, token.end)
+      const attrs = tagAttrs(open, 'template')
+      const slotName = attrs.find((attr) => attr.name === 'slot')?.value
+      if (slotName !== undefined) {
+        let depth = 1
+        let j = i + 1
+        for (; j < tokens.length; j++) {
+          const next = tokens[j]!
+          if (next.kind !== 'tag' || next.name !== 'template') continue
+          if (inner.slice(next.start, next.end).match(/\/\s*>$/)) continue
+          if (next.closing) depth--
+          else depth++
+          if (depth === 0) break
+        }
+        if (j < tokens.length) {
+          const close = tokens[j]!
+          const content = inner.slice(token.end, close.start)
+          slots.set(slotName, (slots.get(slotName) ?? '') + content)
+          i = j
+          continue
+        }
+      }
+    }
+    unnamed += inner.slice(token.start, token.end)
+  }
+  return { slots, unnamed }
+}
+
+function sameInner(findInner: string, candidateInner: string, def: ComponentDef | undefined): boolean {
+  const find = splitInner(findInner)
+  const candidate = splitInner(candidateInner)
+  if (find.unnamed || candidate.unnamed) {
+    if (find.unnamed && candidate.unnamed) {
+      if (withoutSlotKeys(find.unnamed) !== withoutSlotKeys(candidate.unnamed)) return false
+    } else if (find.unnamed) {
+      const fallback = def ? slotsOf(def.template)[0]?.[1] : undefined
+      const key =
+        fallback !== undefined && candidate.slots.has(fallback)
+          ? fallback
+          : candidate.slots.size === 1
+            ? [...candidate.slots.keys()][0]
+            : undefined
+      if (key === undefined) return false
+      if (withoutSlotKeys(find.unnamed) !== withoutSlotKeys(candidate.slots.get(key)!)) return false
+      candidate.slots.delete(key)
+    } else {
+      const fallback = def ? slotsOf(def.template)[0]?.[1] : undefined
+      const key =
+        fallback !== undefined && find.slots.has(fallback)
+          ? fallback
+          : find.slots.size === 1
+            ? [...find.slots.keys()][0]
+            : undefined
+      if (key === undefined) return false
+      if (withoutSlotKeys(find.slots.get(key)!) !== withoutSlotKeys(candidate.unnamed)) return false
+      find.slots.delete(key)
+    }
+  }
+  if (find.slots.size !== candidate.slots.size) return false
+  for (const [name, content] of find.slots) {
+    const other = candidate.slots.get(name)
+    if (other === undefined || withoutSlotKeys(content) !== withoutSlotKeys(other)) return false
+  }
+  return true
 }
 
 /** Whether the two `<doop-use>` tags mean the same instance: same component, every prop the
@@ -193,7 +277,6 @@ function sameUse(
   findInner: string,
   candidateInner: string,
 ) {
-  if (withoutSlotKeys(findInner) !== withoutSlotKeys(candidateInner)) return false
   const findDef = componentOfUse(find, components)
   const candidateDef = componentOfUse(candidate, components)
   if (!findDef || findDef.id !== candidateDef?.id) return false
@@ -221,7 +304,20 @@ function sameUse(
     const prop = findDef.props.find((candidate) => candidate.name === name)
     if (!prop || prop.default !== value) return false
   }
-  return true
+  return sameInner(findInner, candidateInner, findDef)
+}
+
+function preserveUseId(replace: string, id: UseAttr): string {
+  const first = [...htmlTokens(replace)][0]
+  if (!first || first.kind !== 'tag' || first.closing || first.name !== 'doop-use' || first.start !== 0) return replace
+  const attrs = useAttrs(replace.slice(0, first.end))
+  if (attrs.some((attr) => attr.name === 'id' || attr.name === 'data-doop-id')) return replace
+  const open = replace.slice(0, first.end)
+  const body = open.slice(0, -1)
+  const selfClosing = /\/\s*$/.test(body)
+  const base = (selfClosing ? body.replace(/\/\s*$/, '') : body).replace(/\s*$/, '')
+  const added = `${base} ${id.name}="${escapeAttr(id.value)}"${selfClosing ? ' /' : ''}>`
+  return added + replace.slice(first.end)
 }
 
 function editUseTag(
@@ -252,11 +348,15 @@ function editUseTag(
   if (!matches.length) return undefined
   if (matches.length > 1) return { problem: 'ambiguous', count: matches.length }
   const at = matches[0]!
+  const id = useAttrs(form.slice(at.start, at.openEnd)).find(
+    (attr) => attr.name === 'id' || attr.name === 'data-doop-id',
+  )
+  const replacement = id ? preserveUseId(replace, id) : replace
   const html = whole
-    ? form.slice(0, at.start) + replace + form.slice(at.end)
-    : form.slice(0, at.start) + replace + form.slice(at.openEnd)
+    ? form.slice(0, at.start) + replacement + form.slice(at.end)
+    : form.slice(0, at.start) + replacement + form.slice(at.openEnd)
   const lost = fromComposed && sourceOf(html, components) === sourceOf(form, components)
-  return lost && find !== replace ? { problem: 'supplied' } : { html }
+  return lost && find !== replacement ? { problem: 'supplied' } : { html }
 }
 
 /* ------------------------------------------------------------------ */
