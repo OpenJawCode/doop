@@ -757,12 +757,13 @@ export function extractComponentCss(
   const tokens = mainTokens(root, variantAttrs)
   /* the frame's sheets in cascade order; a source block's rules are trusted as the component's
      own, whether or not they name something in the main as it stands */
-  const blocks: readonly FrameStyleBlock[] = Array.isArray(carriedSheet)
-    ? carriedSheet
-    : [
-        ...(sheet ? [{ css: sheet, carried: false }] : []),
-        ...(carriedSheet ? [{ css: carriedSheet, carried: true }] : []),
-      ]
+  const blocks: readonly FrameStyleBlock[] =
+    typeof carriedSheet === 'string' || carriedSheet === undefined
+      ? [
+          ...(sheet ? [{ css: sheet, carried: false }] : []),
+          ...(carriedSheet ? [{ css: carriedSheet, carried: true }] : []),
+        ]
+      : carriedSheet
   const sections: { nodes: CssNode[]; trusted: boolean }[] = []
   let ownPlaced = false
   for (const block of blocks) {
