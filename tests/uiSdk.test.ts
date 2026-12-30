@@ -168,4 +168,9 @@ describe('stripUiSdkBlocks', () => {
   it('names the pinned SDK version the imports are relative to', () => {
     expect(UI_SDK_VERSION).toMatch(/^0\.1\.0-beta\.\d+$/)
   })
+
+  it('does not stall on unfinished SDK blocks', () => {
+    const unfinished = `<style ${DOOP_ATTR.uiSdk} `.repeat(2000)
+    expect(stripUiSdkBlocks(unfinished)).toBe(unfinished)
+  })
 })

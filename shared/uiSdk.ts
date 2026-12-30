@@ -1,5 +1,6 @@
 import { allThemes, themeSelector, type DesignToken } from './designTokens.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
+import { withoutBlocks } from './htmlBlocks.ts'
 
 /**
  * The UI SDK (`@ui-sdk/web`, vercel-labs/ui): around 60 unstyled, light-DOM Web Components
@@ -227,14 +228,12 @@ export function uiSdkHead(html: string, tokens: readonly DesignToken[], options:
   return { html: blocks.join('\n'), tokens: bridge.tokens, candidates: bridge.candidates }
 }
 
-const UI_SDK_BLOCKS = new RegExp(
-  `<link[^>]*\\s${DOOP_ATTR.uiSdk}(?:="[^"]*")?[^>]*>\\n?` +
-    `|<style[^>]*\\s${DOOP_ATTR.uiSdk}(?:="[^"]*")?[^>]*>[\\s\\S]*?</style>\\n?` +
-    `|<script[^>]*\\s${DOOP_ATTR.uiSdk}(?:="[^"]*")?[^>]*>[\\s\\S]*?</script>\\n?`,
-  'gi',
-)
+const UI_SDK_MARK = new RegExp(`\\s${DOOP_ATTR.uiSdk}(?:="[^"]*")?`, 'i')
 
 /** The document without the SDK's blocks: its source, as a canvas stores it. */
 export function stripUiSdkBlocks(html: string): string {
-  return html.includes(DOOP_ATTR.uiSdk) ? html.replace(UI_SDK_BLOCKS, '') : html
+  if (!html.includes(DOOP_ATTR.uiSdk)) return html
+  const linked = withoutBlocks(html, 'link', UI_SDK_MARK, { line: true })
+  const styled = withoutBlocks(linked, 'style', UI_SDK_MARK, { line: true })
+  return withoutBlocks(styled, 'script', UI_SDK_MARK, { line: true })
 }
