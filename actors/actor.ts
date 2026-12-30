@@ -1727,6 +1727,8 @@ export type DryRunComponentUpdate = {
   head?: string[]
   find?: string
   replace?: string
+  cssFind?: string
+  cssReplace?: string
   expectedRev?: number
   expectedName?: string
   expectedDescription?: string
