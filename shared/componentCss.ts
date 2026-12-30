@@ -614,31 +614,51 @@ const MANAGED_STYLE_ATTRS = new Set<string>([
   DOOP_ATTR.carried,
 ])
 
-/** Everything in a frame's own stylesheets (never another component's copy, nor a managed block). */
-export function frameStylesheets(html: string): string {
+/** A stylesheet the frame holds, in document order: the page's own, a pasted layer's carried
+ *  rules, or a component's source block. */
+export interface FrameStyleBlock {
+  css: string
+  /** from a pasted layer's carried stylesheet, not the page's own rules */
+  carried: boolean
+  /** the component a `data-doop-component-source` block was written for */
+  source?: string
+}
+
+/** Every author stylesheet in the frame, in the order the browser applies them. A managed block
+ *  the server writes (tokens, fonts, detached copies) is left out; a pasted layer's carried sheet
+ *  and a component's source block are included so extraction can place them back in cascade order. */
+export function frameStyleBlocks(html: string): FrameStyleBlock[] {
   const doc = parse(html)
-  const parts: string[] = []
+  const parts: FrameStyleBlock[] = []
   walkElements(doc, (el) => {
     if (el.tagName !== 'style') return
-    if (el.attrs.some((attr) => MANAGED_STYLE_ATTRS.has(attr.name))) return
     const text = el.childNodes[0]
-    if (text && 'value' in text) parts.push(text.value)
+    if (!text || !('value' in text)) return
+    const carried = el.attrs.some((attr) => attr.name === DOOP_ATTR.carried)
+    const sourceAttr = el.attrs.find((attr) => attr.name === DOOP_ATTR.componentSource)
+    const source = sourceAttr?.value || undefined
+    if (!carried && source === undefined && el.attrs.some((attr) => MANAGED_STYLE_ATTRS.has(attr.name))) return
+    parts.push({ css: text.value, carried, ...(source !== undefined ? { source } : {}) })
   })
   /* the walk runs last-to-first: put the sheets back in cascade order */
-  return parts.reverse().join('\n')
+  return parts.reverse()
+}
+
+/** Everything in a frame's own stylesheets (never another component's copy, nor a managed block). */
+export function frameStylesheets(html: string): string {
+  return frameStyleBlocks(html)
+    .filter((block) => !block.carried && block.source === undefined)
+    .map((block) => block.css)
+    .join('\n')
 }
 
 /** The pasted layers' carried stylesheets, which `frameStylesheets` leaves out. */
 export function frameCarriedCss(html: string): string {
   if (!html.includes(DOOP_ATTR.carried)) return ''
-  const doc = parse(html)
-  const parts: string[] = []
-  walkElements(doc, (el) => {
-    if (el.tagName !== 'style' || !el.attrs.some((attr) => attr.name === DOOP_ATTR.carried)) return
-    const text = el.childNodes[0]
-    if (text && 'value' in text) parts.push(text.value)
-  })
-  return parts.reverse().join('\n')
+  return frameStyleBlocks(html)
+    .filter((block) => block.carried)
+    .map((block) => block.css)
+    .join('\n')
 }
 
 const CARRIED_SCOPE_ATTR = new RegExp(
@@ -646,19 +666,40 @@ const CARRIED_SCOPE_ATTR = new RegExp(
   'g',
 )
 
-const carriedScopeValues = (root: Element): Set<string> => {
-  const values = new Set<string>()
+/** The scope marks on the main and inside it, plus the marks of the pasted layer it sits in:
+ *  a component made from a child of a pasted layer still owns that layer's rules. */
+const carriedScopeValues = (root: Element): { own: Set<string>; above: Set<string> } => {
+  const own = new Set<string>()
   const stack: Element[] = [root]
   for (let el = stack.pop(); el; el = stack.pop()) {
-    for (const attr of el.attrs) if (attr.name === DOOP_ATTR.carriedScope) values.add(attr.value)
+    for (const attr of el.attrs) if (attr.name === DOOP_ATTR.carriedScope) own.add(attr.value)
     for (const child of el.childNodes) if ('tagName' in child) stack.push(child)
   }
-  return values
+  const above = new Set<string>()
+  let parent = root.parentNode
+  while (parent && 'tagName' in parent) {
+    for (const attr of parent.attrs) if (attr.name === DOOP_ATTR.carriedScope) above.add(attr.value)
+    parent = parent.parentNode
+  }
+  return { own, above }
 }
 
-/** The carried rules that belong to this main's layer, never another pasted layer's. */
+/** The carried rules that belong to this main's layer, never another pasted layer's. A rule for a
+ *  layer the main sits inside is re-pinned to the main's own mark, since an instance carries only
+ *  the mark on its main root. */
 function carriedNodesFor(nodes: CssNode[], root: Element): CssNode[] {
-  const allowed = carriedScopeValues(root)
+  const { own, above } = carriedScopeValues(root)
+  const allowed = new Set([...own, ...above])
+  const rootMark = root.attrs.find((attr) => attr.name === DOOP_ATTR.carriedScope)?.value
+  const remap = new Map<string, string>()
+  if (rootMark !== undefined) for (const mark of above) if (!own.has(mark)) remap.set(mark, rootMark)
+  const normalize = (selector: string): string =>
+    remap.size
+      ? selector.replace(new RegExp(CARRIED_SCOPE_ATTR.source, 'g'), (hit, d, s, u) => {
+          const next = remap.get(d ?? s ?? u ?? '')
+          return next === undefined ? hit : `[${DOOP_ATTR.carriedScope}="${next}"]`
+        })
+      : selector
   const filter = (list: CssNode[]): CssNode[] =>
     list.flatMap((node): CssNode[] => {
       if (node.kind === 'group') {
@@ -666,11 +707,13 @@ function carriedNodesFor(nodes: CssNode[], root: Element): CssNode[] {
         return inner.length ? [{ ...node, nodes: inner }] : []
       }
       if (node.kind !== 'rule') return [node]
-      const selectors = selectorsOf(node.selector).filter((selector) =>
-        [...selector.matchAll(CARRIED_SCOPE_ATTR)].every((match) =>
-          allowed.has(match[1] ?? match[2] ?? match[3] ?? ''),
-        ),
-      )
+      const selectors = selectorsOf(node.selector)
+        .filter((selector) =>
+          [...selector.matchAll(CARRIED_SCOPE_ATTR)].every((match) =>
+            allowed.has(match[1] ?? match[2] ?? match[3] ?? ''),
+          ),
+        )
+        .map(normalize)
       return selectors.length ? [{ ...node, selector: selectors.join(', ') }] : []
     })
   return filter(nodes)
@@ -708,14 +751,33 @@ export function extractComponentCss(
   componentId: string,
   variantAttrs: string[] = [],
   own?: string,
-  carriedSheet?: string,
+  carriedSheet?: string | readonly FrameStyleBlock[],
 ): ExtractedCss {
   const scope = `[${DOOP_ATTR.instance}="${componentId}"]`
   const tokens = mainTokens(root, variantAttrs)
-  const pageNodes = [...parseCss(sheet), ...(carriedSheet ? carriedNodesFor(parseCss(carriedSheet), root) : [])]
-  const ownNodes = own === undefined ? [] : parseCss(own)
-  /* document rules, @keyframes and @font-face are read from both */
-  const nodes = [...pageNodes, ...ownNodes]
+  /* the frame's sheets in cascade order; a source block's rules are trusted as the component's
+     own, whether or not they name something in the main as it stands */
+  const blocks: readonly FrameStyleBlock[] = Array.isArray(carriedSheet)
+    ? carriedSheet
+    : [
+        ...(sheet ? [{ css: sheet, carried: false }] : []),
+        ...(carriedSheet ? [{ css: carriedSheet, carried: true }] : []),
+      ]
+  const sections: { nodes: CssNode[]; trusted: boolean }[] = []
+  let ownPlaced = false
+  for (const block of blocks) {
+    if (block.source !== undefined) {
+      if (block.source !== componentId || ownPlaced) continue
+      sections.push({ nodes: parseCss(own ?? block.css), trusted: true })
+      ownPlaced = true
+      continue
+    }
+    const nodes = block.carried ? carriedNodesFor(parseCss(block.css), root) : parseCss(block.css)
+    if (nodes.length) sections.push({ nodes, trusted: false })
+  }
+  if (own !== undefined && !ownPlaced) sections.push({ nodes: parseCss(own), trusted: true })
+  /* document rules, @keyframes and @font-face are read from every section in order */
+  const nodes = sections.flatMap((section) => section.nodes)
   const customProps = new Map<string, string>()
   const inherited: string[] = []
 
@@ -756,11 +818,11 @@ export function extractComponentCss(
   const scoped = (kept: Kept) =>
     kept.subject ? scopeSubject(kept.selector, scope) : scopeSelector(kept.selector, scope, kept.prefix)
   const raw = ({ selector, prefix }: Kept) => (prefix ? `${prefix} ${selector}` : selector)
-  /* the page's rules first, then the component's own: the order they cascade in on the main's frame.
+  /* the sections' rules in their document order: the order they cascade in on the main's frame.
      A component made from a page and later given css can hold a rule twice: kept once */
   const unique = (list: string[]) => [...new Set(list)]
-  const rules = unique([...keptRules(pageNodes, scoped, false), ...keptRules(ownNodes, scoped, true)])
-  const rawRules = unique([...keptRules(pageNodes, raw, false), ...keptRules(ownNodes, raw, true)])
+  const rules = unique(sections.flatMap(({ nodes, trusted }) => keptRules(nodes, scoped, trusted)))
+  const rawRules = unique(sections.flatMap(({ nodes, trusted }) => keptRules(nodes, raw, trusted)))
   const ruleText = rules.join('\n')
 
   /* inherited and custom properties land on the instance root, so its text
