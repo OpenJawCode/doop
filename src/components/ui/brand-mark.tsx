@@ -3,20 +3,22 @@ import { cn } from '@/lib/utils'
 import { CodeIcon, ImageIcon, PdfIcon, PuzzleIcon, RadioTowerIcon, ServerIcon, VectorIcon, WebIcon } from './icons'
 import canvaLogo from './brand/canva.svg'
 import linearLogo from './brand/linear.svg'
+import linearArt from './brand/app/linear.svg'
+import posthogArt from './brand/app/posthog.svg'
 import slackLogo from './brand/slack.svg'
 import storybookLogo from './brand/storybook.svg'
 
 /**
  * Every third-party logo the product wears, from one place. A mark is a
  * square `size` px box with the brand's glyph centred in it, drawn in the
- * brand's own colours where it has them (Figma, Google, Gemini, Meta,
+ * brand's own colors where it has them (Figma, Google, Gemini, Meta,
  * Photoshop, Canva, Slack, Linear, Microsoft) and in `currentColor` where the brand
- * itself asks for the text colour (GitHub, OpenAI, Cursor, OpenRouter, Apple,
+ * itself asks for the text color (GitHub, OpenAI, Cursor, OpenRouter, Apple,
  * Grok, opencode, Pi).
- * DeepSeek wears its whale blue; Kimi's K takes the text colour beside its
+ * DeepSeek wears its whale blue; Kimi's K takes the text color beside its
  * blue dot.
  * Claude's default is Anthropic's terracotta; `color` overrides any of the
- * single-colour marks.
+ * single-color marks.
  *
  * Paths: Simple Icons (CC0) for Claude, OpenAI, Cursor and GitHub; Lobe Icons
  * (MIT) for DeepSeek and Kimi; the
@@ -53,7 +55,7 @@ export interface BrandMarkProps {
   brand: Brand
   /** the square the mark fills, in px: 16 in logo rows, 18 on sign-in buttons, 24 on picker tiles */
   size?: number
-  /** fill for the single-colour marks; the multi-colour ones ignore it */
+  /** fill for the single-color marks; the multi-color ones ignore it */
   color?: string
   className?: string
 }
@@ -123,7 +125,7 @@ const GROK_PATH =
 /** Pi's three blocks (pi.dev favicon). */
 const PI_PATH = 'M420 280H280V140H0V0H420V280ZM560 560H420V280H560V560ZM140 560H0V140H140V280H280V420H140V560Z'
 
-/** Mistral's stacked-bar M, in its own five colours from gold to red (the
+/** Mistral's stacked-bar M, in its own five colors from gold to red (the
  *  brand's 2025 mark; the rows as separate paths so the gradient reads at
  *  any size). */
 const MISTRAL_M: ReadonlyArray<readonly [string, string]> = [
@@ -143,7 +145,7 @@ interface GlyphProps {
   className?: string
 }
 
-/** a single-path mark on the 24 grid, in `color` or the text colour */
+/** a single-path mark on the 24 grid, in `color` or the text color */
 function path(d: string, defaultColor = 'currentColor') {
   return function Glyph({ size, color, className }: GlyphProps) {
     return (
@@ -184,7 +186,7 @@ function tiled(src: string, background: string, ratio: number) {
   }
 }
 
-/** a single-colour mark drawn on its own grid, in `color` or the text colour */
+/** a single-color mark drawn on its own grid, in `color` or the text color */
 function grid(d: string, viewBox: string) {
   return function Glyph({ size, color, className }: GlyphProps) {
     return (
@@ -203,7 +205,7 @@ function grid(d: string, viewBox: string) {
 }
 
 /** opencode's frame with the lower block filled in a quiet step of the same
- *  colour, as its light and dark logos draw it (opencode brand assets); the
+ *  color, as its light and dark logos draw it (opencode brand assets); the
  *  240×300 mark is padded to a square. */
 function OpenCode({ size, color, className }: GlyphProps) {
   return (
@@ -221,7 +223,7 @@ function OpenCode({ size, color, className }: GlyphProps) {
   )
 }
 
-/** Mistral's M in its five row colours, on the 24 grid. */
+/** Mistral's M in its five row colors, on the 24 grid. */
 function Mistral({ size, className }: GlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={cn('flex-none', className)} aria-hidden>
@@ -304,7 +306,7 @@ function GeminiGradient({ id }: { id: string }) {
   )
 }
 
-/** OpenRouter's OR in the text colour; its black tile is the AppIcon's. */
+/** OpenRouter's OR in the text color; its black tile is the AppIcon's. */
 function OpenRouter({ size, color = 'currentColor', className }: GlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={cn('flex-none', className)} aria-hidden>
@@ -313,7 +315,7 @@ function OpenRouter({ size, color = 'currentColor', className }: GlyphProps) {
   )
 }
 
-/** Kimi's K in the text colour under its blue dot. */
+/** Kimi's K in the text color under its blue dot. */
 function Kimi({ size, color = 'currentColor', className }: GlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={cn('flex-none', className)} aria-hidden>
@@ -389,6 +391,10 @@ export type AppIconBrand =
   | 'canva'
   | 'website'
   | 'live-app'
+  | 'slack'
+  | 'linear'
+  | 'meta'
+  | 'posthog'
   | 'storybook'
   | 'pdf'
   | 'png'
@@ -403,11 +409,37 @@ const APP_TILE_SHADOW =
 /** A tile's fill and what it carries: a `glyph` drawn on the 24 grid at 56%
  *  of the side, or `art` that sizes itself (a chrome glyph, a full-bleed mark). */
 type AppTile =
-  { tile: string; glyph: (gradientId: string) => JSX.Element } | { tile: string; art: (side: number) => JSX.Element }
+  | { tile: string; glyph: (gradientId: string) => JSX.Element }
+  | { tile: string; art: (side: number) => JSX.Element }
 
 /** A chrome glyph on a tile (white unless told), at the chrome's own hairline. */
 function chromeGlyph(Glyph: typeof WebIcon, color = '#fff') {
   return (side: number) => <Glyph size={Math.round(side * 0.56)} style={{ color }} />
+}
+
+/** Full-color app art, drawn edge to edge over the tile (its padding is in the art). */
+function fullArt(src: string) {
+  return (side: number) => <img src={src} alt="" width={side} height={side} />
+}
+
+/** A single-color mark used as a mask, so any CSS background (a gradient) can fill it. */
+function maskedMark(src: string, fill: string) {
+  return (side: number) => {
+    const glyph = Math.round(side * 0.56)
+    return (
+      <span
+        style={{
+          width: glyph,
+          height: glyph,
+          background: fill,
+          maskImage: `url("${src}")`,
+          maskSize: 'contain',
+          maskRepeat: 'no-repeat',
+          maskPosition: 'center',
+        }}
+      />
+    )
+  }
 }
 
 /** Each tile's fill and the glyph it carries, after doop.design's "Works with" row. */
@@ -475,7 +507,7 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
   /* a headless agent or server: a plain tile, like any other MCP client */
   headless: { tile: '#fff', art: chromeGlyph(ServerIcon, '#111') },
   github: { tile: '#111', glyph: () => <path fill="#fff" d={GITHUB_PATH} /> },
-  /* Figma's own app icon: the five colours on near-black */
+  /* Figma's own app icon: the five colors on near-black */
   figma: { tile: '#1e1e1e', art: (side) => <Figma size={Math.round(side * 0.56)} /> },
   /* the letters alone on Adobe's tile, at the size the app icon draws them */
   photoshop: {
@@ -502,6 +534,14 @@ const APP_TILES: Record<AppIconBrand, AppTile> = {
   jpg: { tile: '#0891b2', art: chromeGlyph(ImageIcon) },
   svg: { tile: '#d97706', art: chromeGlyph(VectorIcon) },
   html: { tile: '#2563eb', art: chromeGlyph(CodeIcon) },
+  /* Slack's four colors, one per quadrant of the mark */
+  slack: {
+    tile: '#fff',
+    art: maskedMark(slackLogo, 'conic-gradient(#2eb67d 0 25%,#ecb22e 0 50%,#e01e5a 0 75%,#36c5f0 0)'),
+  },
+  linear: { tile: 'linear-gradient(180deg,#34343a,#141417)', art: fullArt(linearArt) },
+  posthog: { tile: '#fff', art: fullArt(posthogArt) },
+  meta: { tile: 'linear-gradient(140deg,#0a8cff,#0064e0)', glyph: () => <path fill="#fff" d={META_PATH} /> },
 }
 
 export const APP_ICON_BRANDS = Object.keys(APP_TILES) as AppIconBrand[]
@@ -511,17 +551,37 @@ export const APP_ICON_BRANDS = Object.keys(APP_TILES) as AppIconBrand[]
  * agents it works with: the brand's tile (corners at 23% of the side) with its
  * glyph at 56%. 32px in a list row, 40px beside a modal title.
  */
-export function AppIcon({ brand, size = 32, className }: { brand: AppIconBrand; size?: number; className?: string }) {
+export function AppIcon({
+  brand,
+  size = 32,
+  flat = false,
+  className,
+}: {
+  /** An integration can supply its own image and background. */
+  brand: AppIconBrand | { tile: string; src: string }
+  size?: number
+  /** In a compact row, keep only the edge of a white tile. */
+  flat?: boolean
+  className?: string
+}) {
   const id = useId()
-  const tile = APP_TILES[brand]
+  const tile = typeof brand === 'string' ? APP_TILES[brand] : brand
   const inner = Math.round(size * 0.56)
   return (
     <span
       aria-hidden
       className={cn('grid flex-none place-items-center overflow-hidden', className)}
-      style={{ width: size, height: size, borderRadius: '23%', background: tile.tile, boxShadow: APP_TILE_SHADOW }}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: '23%',
+        background: tile.tile,
+        boxShadow: !flat ? APP_TILE_SHADOW : tile.tile === '#fff' ? 'inset 0 0 0 1px var(--line)' : undefined,
+      }}
     >
-      {'art' in tile ? (
+      {'src' in tile ? (
+        <img src={tile.src} alt="" width={size} height={size} />
+      ) : 'art' in tile ? (
         tile.art(size)
       ) : (
         <svg width={inner} height={inner} viewBox="0 0 24 24">

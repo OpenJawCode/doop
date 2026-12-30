@@ -2,11 +2,24 @@ import { DOOP_ATTR } from './doopAttrs.ts'
 import { readingOrder } from './frameOrder.ts'
 import type { Canvas, Frame } from './types.ts'
 
-const CANVAS_ELEMENT_BODY = new RegExp(`<body\\b[^>]*\\b${DOOP_ATTR.canvasElement}=`, 'i')
+const CANVAS_ELEMENT = new RegExp(`\\b${DOOP_ATTR.canvasElement}=`, 'i')
 
-/** A standalone shape or picture on the canvas, not a frame (src/lib/drawing.ts). */
+/** A standalone shape or picture on the canvas, not a frame (src/lib/drawing.ts). Its body tag
+ *  says so. Asked of every frame of a canvas after each write to it, so nothing past that tag
+ *  is read. */
 export function isCanvasElementHtml(html: string): boolean {
-  return CANVAS_ELEMENT_BODY.test(html)
+  const at = html.search(/<body\b/i)
+  return at !== -1 && CANVAS_ELEMENT.test(html.slice(at, html.indexOf('>', at)))
+}
+
+/** Wide banners should fit across the card, even when explicitly picked. */
+export function isWidePreview(frame: Pick<Frame, 'width' | 'height'>): boolean {
+  return frame.width > 3 * frame.height
+}
+
+/** Prefer screen-sized artwork over small annotations and long strips. */
+export function preferredPreview(frame: Pick<Frame, 'width' | 'height'>): boolean {
+  return Math.min(frame.width, frame.height) >= 160 && !isWidePreview(frame) && frame.height <= 3 * frame.width
 }
 
 /** The preview `pickPreviewFrame` settled on, or the frames whose HTML it
@@ -15,8 +28,8 @@ export type PreviewPick = { frameId: string | undefined } | { unknown: Frame[] }
 
 /**
  * The frame dashboards show for a canvas: the thumbnail someone picked while
- * that frame is still there, else the first frame of the first page in
- * reading order, the way Figma and Penpot default to the cover. Hidden frames
+ * that frame is still there, else the first suitable frame in reading
+ * order on the first nonempty page, falling back to its first frame. Hidden frames
  * and standalone shapes never stand in; seeded demo frames do only when the
  * canvas has nothing else, so a new account's first canvas still shows one.
  * `standalone` reads a frame's HTML, so call this with the canvas loaded.
@@ -54,7 +67,10 @@ export function pickPreviewFrame(
       const unknown = onPage.filter((frame) => standalone(frame) === undefined)
       if (unknown.length) return { unknown }
       const shown = onPage.filter((frame) => !standalone(frame))
-      if (shown.length) return { frameId: readingOrder(shown)[0]?.id }
+      if (shown.length) {
+        const ordered = readingOrder(shown)
+        return { frameId: (ordered.find(preferredPreview) ?? ordered[0])?.id }
+      }
     }
   }
   return { frameId: undefined }

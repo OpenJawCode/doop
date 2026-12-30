@@ -13,7 +13,7 @@ import {
 import type { ElementComment, Frame } from '../../shared/types'
 import { FRAME_COMMENT_SELECTOR, elementCommentPosition, isElementComment, isFrameComment } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
-import { api } from '../lib/api'
+import { api, errorMessage } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { useStore } from '../lib/store'
 import { useT } from '../lib/i18n'
@@ -60,6 +60,7 @@ export function PrototypeComments({
   height,
   rendered,
   commenting,
+  onNotice,
 }: {
   frame: Frame
   iframeRef: RefObject<HTMLIFrameElement | null>
@@ -70,6 +71,8 @@ export function PrototypeComments({
   /** bumped each time the screen's runtime has shown a new document */
   rendered: number
   commenting: boolean
+  /** says a failed comment action out loud: the player covers the canvas's toast */
+  onNotice: (message: string) => void
 }) {
   const t = useT()
   const threadLayer = useContext(CommentThreadLayer)
@@ -78,6 +81,7 @@ export function PrototypeComments({
   const roots = frameComments.filter((c) => !c.parentId && !c.resolvedAt)
   const [pinPos, setPinPos] = useState<Record<string, { x: number; y: number } | null>>({})
   const [openThread, setOpenThread] = useState<string | null>(null)
+  if (openThread && !roots.some((root) => root.id === openThread)) setOpenThread(null)
   const [compose, setCompose] = useState<Compose | null>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
   /* read by the runtime's replies, which subscribe once */
@@ -175,7 +179,7 @@ export function PrototypeComments({
       .then(() => posthog.capture('element_comment_created', { via: 'prototype' }))
       .catch((err) => {
         if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-        else console.error(err)
+        else onNotice(errorMessage(err, t('stage.commentFailed')))
       })
     setCompose(null)
   }
@@ -222,7 +226,12 @@ export function PrototypeComments({
                   setOpenThread(open ? null : c.id)
                 }}
               >
-                <div data-proto-comment="" onKeyDown={(e) => e.stopPropagation()}>
+                <div
+                  data-proto-comment=""
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Escape') e.stopPropagation()
+                  }}
+                >
                   <CommentThread
                     thread={thread}
                     onReply={(text, mentions) =>
@@ -238,7 +247,7 @@ export function PrototypeComments({
                       api
                         .resolveComment(c.id)
                         .then(() => posthog.capture('element_comment_resolved', { via: 'prototype' }))
-                        .catch(console.error)
+                        .catch((err: unknown) => onNotice(errorMessage(err, t('stage.resolveFailed'))))
                       setOpenThread(null)
                     }}
                     onRetry={(id) =>

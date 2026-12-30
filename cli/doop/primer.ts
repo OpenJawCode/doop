@@ -16,7 +16,7 @@ your own tools, and images land on disk instead of in your context.
   doop pull                   the canvas's frames -> designs/*.html, its components -> designs/components/
   (edit the files)
   doop push                   changed files -> the canvas, live for everyone watching
-  doop screenshot <file>      prints the path of a PNG: open it and look. Do this after every push.
+  doop screenshot <file>      prints the path of an image: open it and look. Do this after every push.
   doop inspect <file>         overflow, clipped text and overlaps, as data
   doop wait                   blocks until a person leaves feedback or a comment (run it in the background)
 
@@ -41,7 +41,7 @@ your own tools, and images land on disk instead of in your context.
   page; \`doop expand <file>\` writes it with every component and token written out, to read or
   open (never edit or push that file). To implement approved designs as code:
   \`doop pull --ready --expand\`.
-- Colours, fonts and sizes are design tokens, written var(--name). \`doop tokens pull\` lists them;
+- Colors, fonts and sizes are design tokens, written var(--name). \`doop tokens pull\` lists them;
   \`doop tokens push tokens.json\` adds or changes them. Never a palette on a frame's :root.
 - Images: \`doop asset upload ./logo.svg\` prints a URL to reference. Never a base64 data: URI.
 - A line starting HUMAN FEEDBACK is a request from a person on the canvas: handle it before your plan.

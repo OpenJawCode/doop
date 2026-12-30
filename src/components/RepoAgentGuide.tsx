@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { navigate } from '../App'
+import { navigate } from '../lib/navigate'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
 import { useStore } from '../lib/store'
@@ -179,7 +179,7 @@ function AgentStage({
 }
 
 /** One line on how far the agent got with this import's cards, live from
- *  the board's task messages. */
+ *  the canvas's task messages. */
 function useImportProgress(cardIds: string[]): string {
   const t = useT()
   const tasks = useStore((s) => s.tasks)

@@ -39,7 +39,7 @@ Doop Agent runs on **GPT, Claude, Gemini, DeepSeek, Kimi, Mistral or Qwen** mode
   Page edits support Undo/Redo; selected frames can move between pages. Agents can list pages
   with `get_canvas`, manage them with `set_canvas_pages` (passing the original list as
   `expectedPages` to protect collaborators), and target frames with `pageId`. Each page can wear
-  a canvas colour of its own, as in Figma: with nothing selected, the sliders icon on the right
+  a canvas color of its own, as in Figma: with nothing selected, the sliders icon on the right
   opens the Page panel with its Background swatch (agents: `set_page_background`); cleared, the
   page shows the theme paper again.
 - **Clickable prototypes** — wire elements to other frames (click, hover, press, key or delay;
@@ -52,7 +52,7 @@ Doop Agent runs on **GPT, Claude, Gemini, DeepSeek, Kimi, Mistral or Qwen** mode
 - **True multiplayer** — live cursors, presence, follow mode, per-frame editing indicators,
   undo/redo, threaded comments on elements or the canvas, and an activity feed, all over one
   WebSocket room.
-- **Design memory** — pin exemplar frames, capture decisions, and let the distiller propose durable
+- **Design memory** — capture decisions and let the distiller propose durable
   style rules that every agent follows.
 - **Private by default** — invite collaborators by email or share a link that can view, comment
   or edit; agents inherit exactly their human's access.
@@ -166,7 +166,7 @@ layers of that frame, so agents read and edit them like any other markup.
   inline formatting; ⌘/Ctrl+⇧+7 or 8 toggles numbered or bulleted lists. Enter continues a list;
   Enter on an empty item leaves it. With a text layer selected on the canvas, ⌘/Ctrl+B, I, U and
   ⌘/Ctrl+⇧+X toggle the whole layer and ⌘/Ctrl+⇧+7 or 8 make it a list, as in Figma. Esc finishes editing; formatting saves with the frame and
-  supports undo/redo. With words selected, the Design panel's font, size, weight and colour edit
+  supports undo/redo. With words selected, the Design panel's font, size, weight and color edit
   that run alone; selecting the whole layer shows **Mixed** where its runs differ, and a value set
   there applies to all of them, as in Figma.
 - **Path editing** — double-click a path to drag its anchors and Bézier handles, switch points
@@ -248,7 +248,7 @@ Integrations page shows Linear, Slack and Meta Ads.
 
 **Outbound webhooks** (Settings → Webhooks) POST a signed JSON event to your own URL when a
 comment is created, replied to or resolved, when a frame is created, or when an agent finishes or
-fails a board card, with retries and a test ping ([events and signatures](docs/webhooks.md)).
+fails a task it was given, with retries and a test ping ([events and signatures](docs/webhooks.md)).
 
 To reference a specific element in feedback, select it and choose **Copy link**
 in its floating toolbar, or right-click its Layers row and choose **Copy link to
@@ -317,7 +317,7 @@ export with the frame, and agents write them with the same tools they design wit
 
 Agents check their wiring with `get_prototype`, which flags links to missing frames, and set
 the start with `set_prototype_start`. Both the MCP server and the built-in Doop Agent have them.
-The full attribute reference is in [`.context/specs/prototyping.md`](.context/specs/prototyping.md).
+The full attribute reference is in [`.context/reference/prototypes.md`](.context/reference/prototypes.md).
 
 ## iPhone and iPad app
 
@@ -377,14 +377,14 @@ the frame it's building.
   <img src=".github/assets/agent-live.png" alt="The Doop Agent streaming a design into a frame, live — working status, agent task panel and pulsing frame border" width="100%">
 </p>
 
-That welcome performance is **scripted** (`server/demo.ts`) — a pre-authored frame replayed through
+That welcome performance is **scripted** (`server/canvas/demo.ts`) — a pre-authored frame replayed through
 the same machinery real agents use, so it runs with no configuration at all. The Doop Agent proper
 needs a key.
 
 ## The Doop Agent
 
-Doop ships a built-in design team that lives in the server and picks work up on its own: queue a
-board card, `@mention` a role in a comment, or post task feedback over the API, and it runs
+Doop ships a built-in design team that lives in the server and picks work up on its own: send it
+a prompt, `@mention` a role in a comment, or post task feedback over the API, and it runs
 without a human in the loop. Roles (Doop builds; specialists own one pass each — UX, copy, brand,
 accessibility) are defined in [`shared/agents.ts`](shared/agents.ts), and a card can be routed
 through several in order.
@@ -396,7 +396,7 @@ can also pay for a free tier, on Anthropic by default, once `RESIDENT_TASK_LIMIT
 ANTHROPIC_API_KEY=sk-ant-...   # in .env, or the environment of your deployment
 ```
 
-Same key gates the **guideline distiller** ([`server/distill.ts`](server/distill.ts)), which proposes
+Same key gates the **guideline distiller** ([`server/canvas/distill.ts`](server/canvas/distill.ts)), which proposes
 durable style rules from your canvas.
 
 The free tier can run on **Azure OpenAI** instead — useful when your organisation's credits or
@@ -477,7 +477,7 @@ the operator or the desktop app provides them:
   precedence over connected accounts while the app is online. Setup: [`desktop/README.md`](desktop/README.md#local-claude-cli).
 
 The ChatGPT, OpenAI, Claude and Gemini kinds get their model menu from the provider's own
-catalog, asked with that account's credential when the picker opens (`server/modelCatalog.ts`,
+catalog, asked with that account's credential when the picker opens (`server/models/modelCatalog.ts`,
 `GET /api/model-account/models`): the Codex backend's catalog for a ChatGPT subscription (the
 same list the Codex CLI reads, asked as `CHATGPT_CODEX_CLIENT_VERSION`), OpenAI's and
 Anthropic's `/v1/models`, Gemini's `/v1beta/models`. A newly released model is on the menu
@@ -524,8 +524,8 @@ exchange.
 Runs are attributed to the human whose card, comment or feedback they picked up, so the person who
 asked for the work is the person whose account runs it. The translation between the agent's
 Anthropic-shaped loop and OpenAI's Responses API lives in
-[`server/openaiAgent.ts`](server/openaiAgent.ts); which credential a run gets is decided in
-[`server/agentModel.ts`](server/agentModel.ts).
+[`server/models/openaiAgent.ts`](server/models/openaiAgent.ts); which credential a run gets is decided in
+[`server/models/agentModel.ts`](server/models/agentModel.ts).
 
 **With no server key and no connected account** the Doop Agent is off, and it fails quietly by
 design — queued cards and `@mentions` simply wait for some agent to claim them. The startup banner
@@ -653,7 +653,7 @@ up as your address and take the role with it. A production instance without SMTP
 nobody and warns at boot; set the role directly in the database if that is your setup.
 Admins get `/admin`: every canvas and account on the instance, and "view as", which hands
 them a real but **read-only** 15-minute session as that user. Being an admin does not widen
-canvas access itself: the gate in [`server/access.ts`](server/access.ts) is shared with MCP,
+canvas access itself: the gate in [`server/workspaces/access.ts`](server/workspaces/access.ts) is shared with MCP,
 so a privileged read there would give every agent holding an admin's token the run of the
 instance. View-as sessions cannot write, cannot connect agents, and record who is behind
 them in `session.impersonated_by`.
@@ -796,6 +796,40 @@ This is the short list a self-hoster usually touches:
 | iOS push           | `DOOP_APNS_TEAM_ID`, `DOOP_APNS_KEY_ID`, `DOOP_APNS_PRIVATE_KEY`, `DOOP_APNS_BUNDLE_ID`                                                                              | No Live Activity pushes; the app polls                                             |
 | Gemini cloud pilot | `DOOP_GEMINI_CLOUD_WORKERS` ([pilot guide](docs/gemini-cloud-pilot.md))                                                                                              | Off                                                                                |
 
+### Optional canvas actors
+
+Doop stores canvases in Postgres or the embedded PGlite database by default. An opted-in
+account's new canvases can keep frames, component definitions, revisions and tokens in a
+Durable Actor. Postgres still holds pages, history and permissions. Existing canvases stay where
+they are.
+
+1. Run `bun run dev` and sign up locally. Stop the server before using the flags command with
+   PGlite, which can only be opened by one process at a time.
+2. Run `bun run flags enable canvas-actors editor@example.com` with the account's email.
+3. Run `bun run dev:actors` and create a canvas. The launcher starts a local runtime on port
+   7100 and keeps its state in `data/actors`. Back up this directory along with the database.
+   Set `DOOP_ACTORS_PORT` or `DOOP_ACTORS_DATA_DIR` to change those defaults.
+
+For an existing runtime, set `DURABLE_ACTORS_CONTROL_PLANE_URL`, `DURABLE_ACTORS_PROJECT_ID`
+and `DURABLE_ACTORS_API_KEY` on the server. Use HTTPS for remote connections. The browser
+needs WebSocket access to the runtime. Keep the project key on the server.
+
+With a runtime configured, set `CANVAS_ACTORS_SIGNUP_CAP` to enroll new accounts automatically.
+Enrollment stops when this many accounts have the flag, including those enabled by hand.
+The default is `0`. Lowering the cap leaves existing accounts and canvases unchanged.
+
+`bun run flags disable canvas-actors editor@example.com` stops assigning actors to new
+canvases. To move the account's existing actor canvases back to Postgres too, stop the server,
+keep the same runtime configuration and run `bun run actors:move-back editor@example.com`.
+When `DATABASE_URL` is set, you must also set `DURABLE_ACTORS_CONTROL_PLANE_URL` to the runtime
+that holds the canvases. The command only starts a local runtime automatically for the embedded database.
+Wait for the command to finish before restarting the server. Keep the runtime available while
+any account still has actor canvases.
+
+Run `bun run actors:check` to check the generated client, `bun run actors:generate` to refresh
+it, and `bun run test:actors -- tests/canvasActors.server.test.ts` for an isolated end-to-end
+test. The generated client includes the [Durable Actors license](generated/actors/LICENSE.md).
+
 ## Connect an AI agent
 
 The MCP endpoint (streamable HTTP, stateless) is at:
@@ -893,7 +927,7 @@ doop login                             # approve in the browser; in CI set DOOP_
 doop link --create "Onboarding v2"     # or an existing canvas: its id, name or URL
 doop pull                              # frames -> designs/*.html
 doop push                              # changed files -> the canvas, live
-doop screenshot designs/hero.html      # prints the path of a PNG
+doop screenshot designs/hero.html      # prints the path to the frame JPEG
 doop wait                              # blocks until a person leaves feedback
 ```
 
@@ -948,7 +982,7 @@ Steering happens at three layers (the same architecture paper.design uses, plus 
    first, stream designs, review with screenshots, keep one `agent_name`.
 2. **`get_guide` tool** — the deep playbook (mandatory review checkpoints, streaming workflow,
    frame sizing, design-quality doctrine, multiplayer etiquette), loaded once per session and
-   re-loadable after context compaction. Source: `server/guide.ts`.
+   re-loadable after context compaction. Source: `server/agents/guide.ts`.
 3. **Result nudges** — `create_frame` / `set_frame_html` / final `append_frame_html` results tell
    the agent it hasn't _seen_ its design yet and to call `get_frame_screenshot` before moving on.
    Other results remind an agent to read canvas style guides it hasn't opened, to announce itself
@@ -961,8 +995,8 @@ tools; `tests/agentToolParity.test.ts` lists the MCP tools it does not have yet.
 
 ### MCP tools
 
-42 tools: 40 built in ([`server/mcp.ts`](server/mcp.ts)) plus the two Linear tools its extension
-registers ([`server/linear/extension.ts`](server/linear/extension.ts)). Every tool carries
+42 tools: 40 built in ([`server/agents/mcp.ts`](server/agents/mcp.ts)) plus the two Linear tools its extension
+registers ([`server/integrations/linear/extension.ts`](server/integrations/linear/extension.ts)). Every tool carries
 read-only / destructive / idempotent annotations; the server registers no MCP prompts.
 
 | Tool                     | What it does                                                                                                        |
@@ -976,18 +1010,18 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `get_canvas`             | Canvas layout: every frame's position/size/meta                                                                     |
 | `update_canvas`          | Rename a canvas                                                                                                     |
 | `set_canvas_pages`       | Create, rename, reorder or delete canvas pages                                                                      |
-| `set_page_background`    | Paint one page's canvas a colour of its own, or clear it back to the theme paper                                    |
+| `set_page_background`    | Paint one page's canvas a color of its own, or clear it back to the theme paper                                     |
 | **Frames**               |                                                                                                                     |
 | `create_frame`           | Add a frame with HTML (auto-placed if no x/y)                                                                       |
-| `get_frame`              | Read a frame including its HTML                                                                                     |
+| `get_frame`              | Read a frame including its HTML and its `version`                                                                   |
 | `append_frame_html`      | **Stream** a design in chunks (`start=true` first, `done=true` last) — viewers watch it build up                    |
-| `set_frame_html`         | Replace a frame's design in one shot — renders live for everyone                                                    |
+| `set_frame_html`         | Replace a frame's design in one shot, at the `version` you read — renders live for everyone                         |
 | `edit_frame_html`        | Targeted exact find/replace in a frame's HTML — morphs into the render in place                                     |
 | `update_frame`           | Rename / move / resize a frame                                                                                      |
 | `delete_frame`           | Remove a frame                                                                                                      |
 | `list_frame_versions`    | Earlier states of a frame, newest first, with author and time                                                       |
 | `restore_frame_version`  | Put a frame back to an earlier state; the replaced design is kept as a version                                      |
-| `get_frame_screenshot`   | Render the frame headlessly and return a PNG — lets agents _see_ and iterate on their design                        |
+| `get_frame_screenshot`   | Render the frame as a JPEG so the agent can inspect it and refine the design                                        |
 | `export_frame`           | PNG/JPG URLs that re-render when the design changes, or a vector PDF                                                |
 | **Prototypes**           |                                                                                                                     |
 | `get_prototype`          | Each page's flow start and every interaction (trigger, action, target), flagging links to missing frames            |
@@ -1003,14 +1037,13 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `list_guidelines`        | List a canvas's style guides (brand rules, style recipes) with one-line summaries                                   |
 | `get_guidelines`         | Read one style guide in full — the rules every frame on the canvas must follow                                      |
 | `set_guidelines`         | Write or revise a style guide (versioned, with history)                                                             |
-| `get_reference`          | Read a frame a human pinned as a "more like this" style reference                                                   |
 | `save_decision`          | Record a design decision so later agents don't re-litigate it; feeds the distiller                                  |
 | **Assets & inspiration** |                                                                                                                     |
 | `search_images`          | Stock photo search (Pexels) — returns thumbnails the agent picks from                                               |
 | `search_icons`           | 200,000+ open-source icons (Iconify) as hotlinkable SVGs                                                            |
 | `search_logos`           | Real company logos by brand name or domain (Brandfetch, vector marks)                                               |
 | `list_backgrounds`       | Curated hero/section/bento backgrounds (glows, grainy meshes, aurora, painterly) as thumbnails                      |
-| `search_inspiration`     | Curated live landing pages with style, colour, fonts and sections (One Page Love)                                   |
+| `search_inspiration`     | Curated live landing pages with style, color, fonts and sections (One Page Love)                                    |
 | `generate_image`         | Generate an image with the model the user picked in Settings (GPT Image, Nano Banana or Seedream) → asset URL       |
 | `upload_asset`           | Store your own file — from a URL, a one-time local-file upload URL, or inline base64                                |
 | **Web**                  |                                                                                                                     |
@@ -1085,8 +1118,8 @@ It does not claim task feedback or comments, or mark anything resolved.
 inheriting the root's element anchor. `resolve_comment({ canvas_id, comment_id, agent_name })`
 closes it, and resolving an `@mention` thread also records the exchange in canvas Memory. Both
 require the same canvas access as every other MCP tool. A reply whose text `@mentions` a resident
-role spends one resident task from the account's allowance — the same free-tier meter that a board
-card, an `@mention` comment, or task feedback consumes (`server/allowance.ts`); plain replies are
+role spends one resident task from the account's allowance — the same free-tier meter that a
+prompt, an `@mention` comment, or task feedback consumes (`server/workspaces/allowance.ts`); plain replies are
 free. `resolve_comment` also costs nothing.
 
 ## Automations
@@ -1098,7 +1131,7 @@ edit the brief to choose dimensions, languages and deliverables. Generated desig
 
 - **Pull steps** land designs on a canvas: **Meta ad creatives** (up to 200 ads, each with its image,
   name, copy and CTA; `META_APP_ID`/`_SECRET`, read-only `ads_read` scope).
-- **Agent steps** queue a board card for one Doop Agent role, identical to a card a person writes,
+- **Agent steps** queue a task for one Doop Agent role, identical to a prompt a person sends,
   and billed to the automation's owner. Following steps wait until that card completes.
 - **Create Linear ticket** uses the owner's connected Linear account and selected team.
   The connection needs permission to create issues.
@@ -1120,7 +1153,7 @@ deleted; completed run history is limited to 100 entries. Existing scheduled aut
 their schedules and now wait for agent completion between steps.
 
 Types live in [`shared/automations.ts`](shared/automations.ts), the runner in
-[`server/automations.ts`](server/automations.ts).
+[`server/integrations/automations.ts`](server/integrations/automations.ts).
 
 ## What's in the box
 
@@ -1148,38 +1181,43 @@ better-auth session cookie (agents use [MCP](#connect-an-ai-agent) instead), and
 applies the same canvas access rules. Route handlers live in
 [`server/index.ts`](server/index.ts) plus the routers it mounts.
 
-| Prefix                                                      | What it covers                                                                                                                           |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `/api/canvases`                                             | Canvases and their members, pages, flow start, guides, guidelines, references, cards, comments, imports, sync keys, assets, `export.pdf` |
-| `/api/frames`                                               | Frames: edit, stream (`/append`), versions and restore, approval, comments, `screenshot.png`                                             |
-| `/api/comments`, `/api/tasks`, `/api/feedback`              | Replies, resolve and retry; task feedback                                                                                                |
-| `/api/workspaces`, `/api/billing`                           | Workspaces, people, roles, Stripe checkout                                                                                               |
-| `/api/automations`, `/api/integrations`, `/api/webhooks`    | Automations, connected tools, outbound webhooks                                                                                          |
-| `/api/model-account`, `/api/image-model`, `/api/agent-keys` | Model accounts and their catalogs, the image model, agent keys                                                                           |
-| `/api/community`, `/api/admin`, `/api/notifications`        | The gallery, instance admin, comment-email preferences                                                                                   |
-| `/i/<frameId>.png`, `/a/<id>.<ext>`, `/u/<token>`           | Public live frame images, stored assets, single-use upload tickets (15 minutes, 5 MB)                                                    |
-| `/ingest/<key>`, `/stripe/webhook`, `/healthz`              | Design-sync captures, Stripe events, health check                                                                                        |
+| Prefix                                                      | What it covers                                                                                                               |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `/api/canvases`                                             | Canvases and their members, pages, flow start, guides, guidelines, cards, comments, imports, sync keys, assets, `export.pdf` |
+| `/api/frames`                                               | Frames: edit, stream (`/append`), versions and restore, approval, comments, `screenshot.png`                                 |
+| `/api/comments`, `/api/tasks`, `/api/feedback`              | Replies, resolve and retry; task feedback                                                                                    |
+| `/api/workspaces`, `/api/billing`                           | Workspaces, people, roles, Stripe checkout                                                                                   |
+| `/api/automations`, `/api/integrations`, `/api/webhooks`    | Automations, connected tools, outbound webhooks                                                                              |
+| `/api/model-account`, `/api/image-model`, `/api/agent-keys` | Model accounts and their catalogs, the image model, agent keys                                                               |
+| `/api/community`, `/api/admin`, `/api/notifications`        | The gallery, instance admin, comment-email preferences                                                                       |
+| `/i/<frameId>.png`, `/a/<id>.<ext>`, `/u/<token>`           | Public live frame images, stored assets, single-use upload tickets (15 minutes, 5 MB)                                        |
+| `/ingest/<key>`, `/stripe/webhook`, `/healthz`              | Design-sync captures, Stripe events, health check                                                                            |
 
 The realtime protocol is plain JSON over `/ws`, one room per canvas; its message types are in
 [`shared/types.ts`](shared/types.ts).
 
 ## Architecture
 
-The main entry points (the server has about 70 modules in all):
+Each area of the server has a folder, with its HTTP routes in a `routes/` folder inside:
 
 ```
 server/            Node 26 (runs the TypeScript directly) — one process on :4400
-  index.ts         Express REST API + ws rooms + presence + static serving (prod)
-  store.ts         In-memory canvas/frame state (hot path), write-through to the DB
-  db/              Drizzle schema + PGlite/Postgres connection + migrations
-  actions.ts       Shared mutations: broadcast + activity log + agent presence + streaming reveal
-  mcp.ts           MCP server (@modelcontextprotocol/sdk), stateless streamable HTTP at /mcp
-  guide.ts         The agent guide (get_guide) and the shared prototype/design doctrine
-  resident.ts      The built-in Doop Agent; agentModel.ts picks the credential a run uses
-  auth.ts          better-auth: email/password, SSO, Google/Microsoft/Apple, MCP OAuth
-  automations.ts   Scheduled and approval-triggered workflows
-  extensions.ts    Registry for the Linear and Slack integrations (server/linear, server/slack)
-  seed.ts          Demo canvas on first run
+  index.ts         Starts the server; app.ts mounts the routes, static serving (prod) included
+  canvas/          store.ts, in-memory canvas/frame state (hot path); actions.ts, the shared mutations:
+                   broadcast + activity log + agent presence + streaming reveal; frames/, components/, actor/
+  agents/          mcp.ts, the MCP server (@modelcontextprotocol/sdk), stateless streamable HTTP at /mcp;
+                   resident.ts, the built-in Doop Agent; guide.ts, the agent guide (get_guide)
+  models/          Model providers and connected accounts; agentModel.ts picks the credential a run uses
+  accounts/        auth.ts, better-auth: email/password, SSO, Google/Microsoft/Apple, MCP OAuth; agent keys
+  workspaces/      Members, folders, who may open a canvas, custom agents, skills, plans and billing
+  integrations/    GitHub, Slack, Linear, PostHog, Storybook and webhooks (extensions.ts lists the removable
+                   ones); automations.ts, scheduled and approval-triggered workflows
+  render/          Headless Chromium: screenshots, thumbnails, PDF and print export
+  imports/         Website import and design sync
+  assets/          Uploads, storage, images, icons and fonts
+  realtime/        ws rooms + presence
+  db/              Drizzle schema + PGlite/Postgres connection + migrations + the writes behind each commit
+  http/  ops/  lib/  Middleware; error reports, mail and watchdogs; small helpers
 shared/            Types and logic shared by server and client (ws protocol, prototypes, pages)
 src/               React + Vite + zustand client on :4300
   pages/           Route-level screens (Home, CanvasPage, Settings, Automations…)

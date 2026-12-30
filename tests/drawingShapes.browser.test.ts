@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { findBrowserPath } from '../server/screenshot'
-import { editingFrame, frameBarrier, nextFrames, screenshotPath } from './browser'
+import { findBrowserPath } from '../server/render/screenshot'
+import { editingFrame, frameBarrier, nextFrames, screenshotPath, waitForFrameZoom } from './browser'
 import {
   drag,
   drawingPage,
+  holdReplies,
   layerFrame,
   page,
   patchRequests,
@@ -53,14 +54,24 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.click('[aria-label="Circle"]')
     await drag([220, 200], [320, 260])
     expect((await waitForFrames(1))[0]).toMatchObject({ width: 50, height: 50 })
-    expect(await page.$eval('iframe', (el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+    // The circle must already be sharp. A delayed stage capture can swallow the next press.
+    expect(
+      await page.$eval('iframe', (el) => ({
+        background: getComputedStyle(el).backgroundColor,
+        density: getComputedStyle(el).zoom,
+        width: el.getBoundingClientRect().width,
+      })),
+    ).toEqual({ background: 'rgba(0, 0, 0, 0)', density: '2', width: 100 })
     await page.keyboard.press('r')
     await page.keyboard.down('Shift')
     await drag([450, 200], [600, 270])
     await page.keyboard.up('Shift')
     expect((await waitForFrames(2))[1]).toMatchObject({ width: 75, height: 75 })
+    await frameBarrier(page, 'iframe[title="Rectangle"]')
     await page.click('[aria-label="Vector path"]')
+    await page.waitForFunction(() => window.drawingHarness.state().tool === 'path')
     await page.mouse.click(220, 420)
+    await page.waitForSelector('[data-path-anchor="0"]')
     await page.mouse.click(320, 380)
     await page.mouse.click(420, 450)
     await page.keyboard.press('Enter')
@@ -164,6 +175,13 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.click('[aria-label="Frame"]')
     await drag([200, 200], [500, 500])
     await waitForFrames(1)
+    // Sharpening this frame later can take the next press away from the canvas.
+    expect(
+      await page.$eval('iframe[title="Frame"]', (el) => ({
+        density: getComputedStyle(el).zoom,
+        width: el.getBoundingClientRect().width,
+      })),
+    ).toEqual({ density: '2', width: 300 })
     await page.keyboard.press('f')
     await drag([650, 200], [950, 500])
     await waitForFrames(2)
@@ -269,6 +287,35 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect((await waitForFrames(1))[0]!.html).toContain('M 2 2 L 102 2 L 102 102 L 102 2 L 5 2')
   })
 
+  async function pathPoint(selector: string): Promise<[number, number]> {
+    const handle = (await page.$(selector))!
+    const frame = (await handle.contentFrame())!
+    const path = (await frame.waitForSelector('svg[data-doop-drawing="path"] > path'))!
+    const point = await path.evaluate((el) => {
+      const curve = el as SVGPathElement
+      const p = curve.getPointAtLength(curve.getTotalLength() / 2).matrixTransform(curve.getScreenCTM()!)
+      return { x: p.x, y: p.y }
+    })
+    return handle.evaluate((el, p) => {
+      const box = el.getBoundingClientRect()
+      const scale = box.width / Number.parseFloat(getComputedStyle(el).width)
+      return [box.x + p.x * scale, box.y + p.y * scale] as [number, number]
+    }, point)
+  }
+
+  async function openPath(title: string, at?: [number, number]) {
+    const iframe = 'iframe[title="' + title + '"]'
+    await page.waitForSelector(iframe)
+    await frameBarrier(page, iframe)
+    await waitForFrameZoom(page, 1)
+    // A transformed, unfilled curve can miss the centre of its bounding box.
+    // Hit the stroke itself once the frame has settled at its final density.
+    const [x, y] = at ?? (await pathPoint(iframe))
+    await page.mouse.click(x, y, { count: 2, delay: 60 })
+    await page.waitForSelector('[data-path-edit-anchor="0"]')
+    await frameBarrier(page, iframe)
+  }
+
   async function editorPoint(index: number, handle?: string) {
     const selector = handle ? `[data-path-handle="${index}-${handle}"]` : `[data-path-edit-anchor="${index}"]`
     await page.waitForSelector(selector)
@@ -298,15 +345,16 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(420, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
-    await visibleDrawing('Vector path')
-    await page.mouse.click(320, 300, { count: 2, delay: 60 })
+    await openPath('Vector path', [320, 300])
     const original = saved[0]!
     const first = await editorPoint(0)
     await drag(first, [first[0] - 60, first[1] + 30])
     await waitForPathSave(original.html)
     const moved = await editorPoint(0)
-    expect(moved[0]).toBeCloseTo(first[0] - 60, 1)
-    expect(moved[1]).toBeCloseTo(first[1] + 30, 1)
+    /* The resized SVG fills a pixel-rounded iframe. Its projected anchor
+       can move by a fraction of a screen pixel when geometry is reread. */
+    expect(Math.abs(moved[0] - (first[0] - 60))).toBeLessThan(0.5)
+    expect(Math.abs(moved[1] - (first[1] + 30))).toBeLessThan(0.5)
     await page.evaluate(() => window.drawingHarness.undo())
     await page.waitForFunction(() => !document.body.textContent?.includes('Saving path…'))
     await page.waitForFunction(
@@ -350,8 +398,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(420, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
-    await visibleDrawing('Vector path')
-    await page.mouse.click(320, 300, { count: 2, delay: 60 })
+    await openPath('Vector path', [320, 300])
     await editorPoint(0, 'handleOut')
     for (const zoom of [0.25, 1, 4]) {
       await page.evaluate((zoom) => window.drawingHarness.viewport({ x: 40, y: 20, zoom }), zoom)
@@ -378,8 +425,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(560, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
-    await visibleDrawing('Vector path')
-    await page.mouse.click(320, 300, { count: 2, delay: 60 })
+    await openPath('Vector path', [320, 300])
     const opposite = await editorPoint(1, 'handleIn')
     const handle = await editorPoint(1, 'handleOut')
     const original = saved[0]!.html
@@ -403,6 +449,41 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(patchRequests).toBe(requests)
   })
 
+  it.each(['plain', 'shift', 'fallback', 'reselect'])(
+    'handles a path double-click between hit tests (%s)',
+    async (mode) => {
+      const path =
+        '<svg id="pen" data-doop-drawing="path" width="140" height="100"><path d="M 10 50 L 120 50" stroke="black" stroke-width="2" /></svg>'
+      // A perspective ancestor rules out a layer move. The frame handles the click instead.
+      const frame = layerFrame(mode === 'fallback' ? `<span style="perspective:500px">${path}</span>` : path)
+      await seedFrames([frame])
+      await waitForFrameZoom(page, 1)
+      const [x, y] = await pathPoint('iframe[title="Layers"]')
+      await holdReplies('doop:move-hit-result')
+      // Send the double-click one event at a time so each release falls
+      // after the drawing hit but before the layer reply reaches the editor.
+      const client = await page.createCDPSession()
+      for (const clickCount of [1, 2]) {
+        const click = { x, y, button: 'left', clickCount, modifiers: mode === 'shift' ? 8 : 0 } as const
+        await client.send('Input.dispatchMouseEvent', { ...click, type: 'mousePressed', buttons: 1 })
+        await page.waitForFunction((n) => window.heldReplies!.events.length === n, {}, clickCount)
+        await client.send('Input.dispatchMouseEvent', { ...click, type: 'mouseReleased', buttons: 0 })
+      }
+      await client.detach()
+      // The path query can finish before the layer reply selects its frame.
+      await frameBarrier(page)
+      if (mode === 'reselect') await page.evaluate(() => window.drawingHarness.selectFrames(['layers']))
+      await page.evaluate(() => window.releaseReplies())
+      if (mode === 'reselect') {
+        await frameBarrier(page)
+        expect(await page.$('[data-path-editor]')).toBeNull()
+      } else {
+        await page.waitForSelector('[data-path-edit-anchor="0"]')
+      }
+      expect(patchRequests).toBe(0)
+    },
+  )
+
   it.each([false, true])(
     'edits transformed paths without moving their other endpoint (standalone: %s)',
     async (standalone) => {
@@ -422,8 +503,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       }
       if (standalone) frame.html = `<body data-doop-canvas-element="true">${frame.html}</body>`
       await seedFrames([frame])
-      const rect = await visibleDrawing('Curve frame')
-      await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2, { count: 2, delay: 60 })
+      await openPath('Curve frame')
       const first = await editorPoint(0)
       const last = await editorPoint(1)
       await page.mouse.move(...first)
@@ -463,8 +543,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       html: '<body data-doop-canvas-element="true" style="margin:0"><svg id="pen" data-doop-drawing="path" viewBox="0 0 140 100" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:100%;height:100%;margin:0"><path d="M 10 50 C 30 0 80 100 120 50" stroke="black" fill="none" stroke-width="2" /></svg></body>',
     }
     await seedFrames([frame])
-    const rect = await visibleDrawing('Pen')
-    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2, { count: 2, delay: 60 })
+    await openPath('Pen')
     const first = await editorPoint(0)
     await drag(first, [first[0] - 30, first[1] + 40])
     await page.waitForFunction((before) => window.drawingHarness.state().frames[0]!.html !== before, {}, frame.html)
@@ -547,8 +626,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.mouse.click(420, 450)
     await page.keyboard.press('Enter')
     await waitForFrames(1)
-    await visibleDrawing('Vector path')
-    await page.mouse.click(320, 350, { count: 2, delay: 60 })
+    await openPath('Vector path', [320, 350])
     const first = await editorPoint(0)
     const target = await editorPoint(1)
     await page.mouse.move(...first)
@@ -661,7 +739,8 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await page.waitForFunction(() => !document.querySelector('[aria-label="Text formatting"]'))
     await iframe.waitForFunction(() => !document.querySelector('[contenteditable]'))
     await page.evaluate(() => window.drawingHarness.undo())
-    await expect.poll(() => saved[0]?.html).toBe(source.html)
+    /* the text keeps the id it got when it was opened */
+    await expect.poll(() => saved[0]?.html.replace(/ data-doop-id="\w{6}"/, '')).toBe(source.html)
     await page.evaluate(() => window.drawingHarness.redo())
     await expect.poll(() => saved[0]?.html).toContain('<b>Hello</b> world')
   })
@@ -744,6 +823,150 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     await drag([before.x + 20, before.y - 14], [before.x + 80, before.y + 16])
     await expect.poll(() => saved[0]?.x).toBe(source.x + 60)
     expect(saved[0]?.y).toBe(source.y + 30)
+  })
+
+  it('outlines only text layers under the Text tool and edits the one it is pressed on', async () => {
+    const source = layerFrame(
+      '<div id="box" style="width:200px;height:60px;margin:50px;background:#eee"></div><p id="text" style="width:100px;margin:50px">Edit me</p>',
+    )
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    const box = await visibleDrawing('Layers', '#box')
+    await page.keyboard.press('t')
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+    /* a box with no text is no text layer: nothing to outline */
+    await page.mouse.move(box.x + 20, box.y + 20)
+    await page.mouse.move(box.x + 30, box.y + 25)
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    expect(await page.$('[data-hover-outline]')).toBeNull()
+    /* the text layer is */
+    await page.mouse.move(text.x + 10, text.y + 8)
+    await page.mouse.move(text.x + 20, text.y + 10)
+    await page.waitForSelector('[data-hover-outline]')
+    await page.mouse.down()
+    await page.mouse.up()
+    /* the press edits that text, the caret where it landed, rather than opening a new one */
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.waitForSelector('#text[contenteditable]')
+    const caret = await iframe.evaluate(() => {
+      const s = getSelection()
+      return {
+        collapsed: s?.isCollapsed,
+        offset: s?.anchorOffset,
+        inText: !!s?.anchorNode?.parentElement?.closest('#text'),
+      }
+    })
+    expect(caret).toMatchObject({ collapsed: true, inText: true })
+    /* 20px into "Edit me": past the first letter, not at either end */
+    expect(caret.offset).toBeGreaterThan(0)
+    expect(caret.offset).toBeLessThan('Edit me'.length)
+    expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+    /* the tool stays Text while its text is edited */
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+    /* typing goes into the text, not to the canvas's tool keys */
+    await page.keyboard.type('r')
+    await iframe.waitForFunction(() => document.querySelector('#text')?.textContent?.includes('r'))
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+    /* the edit's end is Select's again */
+    await page.keyboard.press('Escape')
+    await iframe.waitForFunction(() => !document.querySelector('style[data-v-edit]'))
+    await page.waitForFunction(() => window.drawingHarness.state().tool === 'select')
+    expect(saved).toHaveLength(1)
+  })
+
+  it('edits a text layer tapped with the Text tool, with no hover before the press', async () => {
+    await page.setViewport({ width: 800, height: 600, hasTouch: true })
+    // Changing touch emulation reloads the page in Chromium.
+    await page.waitForFunction(() => !!window.drawingHarness)
+    await seedFrames([layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await page.keyboard.press('t')
+    /* a tap moves no pointer first: no hover has outlined the text */
+    await page.touchscreen.tap(text.x + 20, text.y + 10)
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.waitForSelector('#text[contenteditable]')
+    expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+    expect(await iframe.evaluate(() => getSelection()?.isCollapsed)).toBe(true)
+    expect(await page.evaluate(() => window.drawingHarness.state().tool)).toBe('text')
+  })
+
+  it('does not open a tapped text whose frame was locked while the finger was down', async () => {
+    await page.setViewport({ width: 800, height: 600, hasTouch: true })
+    // Changing touch emulation reloads the page in Chromium.
+    await page.waitForFunction(() => !!window.drawingHarness)
+    const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await page.keyboard.press('t')
+    await page.touchscreen.touchStart(text.x + 20, text.y + 10)
+    /* the frame has answered the press's question before the lock lands */
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    await seedFrames([{ ...source, locked: true }])
+    await page.waitForFunction(() => window.drawingHarness.state().frames[0]?.locked === true)
+    await page.touchscreen.touchEnd()
+    await frameBarrier(page, 'iframe[title="Layers"]')
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    expect(await iframe.$('#text[contenteditable]')).toBeNull()
+    expect(await iframe.$('style[data-v-edit]')).toBeNull()
+  })
+
+  it('ends a Text tool edit on a press outside the frame, without starting a new text', async () => {
+    const source = layerFrame('<p id="text" style="width:100px;margin:50px">Edit me</p>')
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    await page.keyboard.press('t')
+    await page.mouse.move(text.x + 10, text.y + 8)
+    await page.mouse.move(text.x + 20, text.y + 10)
+    await page.waitForSelector('[data-hover-outline]')
+    await page.mouse.click(text.x + 20, text.y + 10)
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.waitForSelector('#text[contenteditable]')
+    const frame = await page.$eval('iframe[title="Layers"]', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+    await page.mouse.click(frame.right + 80, frame.bottom + 80)
+    await iframe.waitForFunction(() => !document.querySelector('style[data-v-edit]'))
+    await page.waitForFunction(() => window.drawingHarness.state().tool === 'select')
+    expect(await page.$('textarea[data-drawing-input]')).toBeNull()
+  })
+
+  it('does not trust a stale Text tool outline: a quick click on a layer over the text draws a new one', async () => {
+    /* #cover sits over the right half of the text's box */
+    const source = layerFrame(
+      '<p id="text" style="width:160px;margin:50px;font-size:20px">Edit me</p>' +
+        '<div id="cover" style="position:absolute;left:130px;top:40px;width:80px;height:50px;background:#eee"></div>',
+    )
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const text = await visibleDrawing('Layers', '#text')
+    const cover = await visibleDrawing('Layers', '#cover')
+    expect(cover.x + 20).toBeLessThan(text.x + text.width)
+    await page.keyboard.press('t')
+    await page.mouse.move(text.x + 10, text.y + 8)
+    await page.mouse.move(text.x + 20, text.y + 10)
+    await page.waitForSelector('[data-hover-outline]')
+    /* the frame answers no hover from here on: the text's outline stays up
+       while the pointer goes onto the cover, still inside the text's box */
+    await holdReplies('doop:hover-result')
+    await page.mouse.click(cover.x + 20, text.y + 10)
+    await page.waitForSelector('textarea[data-drawing-input]')
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    expect(await iframe.$('style[data-v-edit]')).toBeNull()
+  })
+
+  it('still draws a new text with the Text tool where no text layer is under the press', async () => {
+    const source = layerFrame('<div id="box" style="width:200px;height:60px;margin:50px;background:#eee"></div>')
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const box = await visibleDrawing('Layers', '#box')
+    await page.keyboard.press('t')
+    await page.mouse.move(box.x + 20, box.y + 20)
+    await page.mouse.click(box.x + 30, box.y + 25)
+    await page.waitForSelector('textarea[data-drawing-input]')
   })
 
   it('relays canvas shortcuts pressed while the focus is left inside a frame', async () => {

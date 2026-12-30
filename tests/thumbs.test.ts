@@ -9,20 +9,25 @@ const mocks = vi.hoisted(() => ({
   deleteObject: vi.fn(),
 }))
 
-vi.mock('../server/screenshot.ts', () => ({ renderFrame: mocks.renderFrame }))
+vi.mock('../server/render/screenshot.ts', () => ({ renderFrame: mocks.renderFrame }))
 /* what a render is supplied by its canvas is read off the store; here every frame names one token */
-vi.mock('../server/frameCompose.ts', () => ({
+vi.mock('../server/canvas/frames/frameCompose.ts', () => ({
   stampRender: (stamp: RenderStamp, source: Frame) =>
     stampDependencies(source.canvasId, stamp, [tokenDependency('--ink')]),
 }))
-vi.mock('../server/storage.ts', () => ({
+vi.mock('../server/assets/storage.ts', () => ({
   putObject: mocks.putObject,
   getObject: mocks.getObject,
   deleteObject: mocks.deleteObject,
 }))
 
-import * as thumbs from '../server/thumbs.ts'
-import { bumpStyle, stampDependencies, tokenDependency, type RenderStamp } from '../server/styleVersion.ts'
+import * as thumbs from '../server/render/thumbs.ts'
+import {
+  bumpStyle,
+  stampDependencies,
+  tokenDependency,
+  type RenderStamp,
+} from '../server/canvas/frames/styleVersion.ts'
 
 const frame = (id: string): Frame =>
   ({
@@ -124,7 +129,7 @@ describe('thumbs', () => {
   })
 
   it('getStored serves stored bytes and refreshes stale ones in the background, deduped', async () => {
-    deferredRenders()
+    const resolvers = deferredRenders()
     mocks.getObject.mockResolvedValue(Buffer.from('stale'))
     const f = frame('stale-frame')
     const [a, b] = await Promise.all([thumbs.getStored(f), thumbs.getStored(f)])
@@ -133,5 +138,10 @@ describe('thumbs', () => {
     await tick()
     /* one background refresh, not one per request (dedupe + throttle) */
     expect(mocks.renderFrame).toHaveBeenCalledTimes(1)
+    const fresh = Buffer.from('fresh')
+    resolvers[0]!(fresh)
+    await tick()
+    expect(mocks.getObject).toHaveBeenCalledWith('thumb/stale-frame.jpg')
+    expect(mocks.putObject).toHaveBeenCalledWith('thumb/stale-frame.jpg', fresh, 'image/jpeg')
   })
 })

@@ -9,7 +9,7 @@ import { DOOP_ATTR } from './doopAttrs.ts'
 
 /**
  * Captures of a Storybook component made into what Doop's component and token tools take.
- * Pure: no store, no browser. Spec: .context/specs/storybook-import.md, "Building a component".
+ * Pure: no store, no browser. See .context/reference/storybook.md, "Building a component".
  */
 
 export interface KitComponent {
@@ -295,7 +295,7 @@ const attrSelector = (prop: string, values: string[]) =>
 
 /** For a class some renders have and others not, the prop whose values say where: present in
  *  exactly the renders showing some of its values. Fewest values first (an outline button's
- *  colours, not every size). */
+ *  colors, not every size). */
 function ownerOf(has: boolean[], renders: Render[], props: CapturedProp[]): { prop: string; values: string[] } | null {
   const fits: { prop: string; values: string[] }[] = []
   for (const prop of props) {

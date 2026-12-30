@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest, screenshotPath } from './browser'
 import type { Frame } from '../shared/types'
 import type { ElementInfo, GeometryEdit } from '../src/lib/frameBridge'
@@ -548,7 +548,7 @@ describe.skipIf(!findBrowserPath())('frame rotate zones', () => {
     const before = copies.length
     await altDrag(80, 40)
     await expect.poll(async () => (await storeFrames()).length).toBe(2)
-    await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel')))
+    await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 })))
     await page.mouse.up()
     await page.keyboard.up('Alt')
     await new Promise((r) => setTimeout(r, 200))

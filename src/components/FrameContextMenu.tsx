@@ -1,24 +1,48 @@
 import { useState, type MutableRefObject } from 'react'
 import type { Frame } from '../../shared/types'
 import { api, errorMessage } from '../lib/api'
-import { copyFrames, duplicateFrames, hasFrameClip, pasteFrameAtScreen } from '../lib/frameClipboard'
+import { copyFrames, duplicateFrames, hasFrameClip } from '../lib/frameClipboard'
+import { pasteFrameClip } from '../lib/elementClipboard'
 import { writeCanvasClipboard } from '../lib/canvasClipboard'
 import { copyFramePng } from '../lib/frameExport'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
 import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
 import { canApproveOpenCanvas, canEditOpenCanvas, useStore } from '../lib/store'
-import { setFramesApproval } from '../lib/frameApproval'
+import { tellEditFailed } from '../lib/tellEditFailed'
+import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
+import { frameStatusOf, isSignOff, type FrameStatus } from '../../shared/frameStatuses'
+import { StatusDot } from './FrameApproval'
+
 import { useFrameSaves } from '../lib/frameSaves'
 import { MOD_KEY } from '../lib/keys'
 import { t as translate, useT } from '../lib/i18n'
-import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from './ui/context-menu'
+import {
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from './ui/context-menu'
+import { CheckIcon } from './ui/icons'
 import { MenuHint } from './ui/menu'
 import { ActionHint, MoveToPageMenu } from './ActionMenuItem'
 import { FrameExportModal } from './FrameExportModal'
+import { clientIntegrations } from '../integrations'
 import { FrameHistoryModal } from './FrameHistoryModal'
 import { trackPngCopy } from '../lib/exportEvents'
 import { copyElementLink, type LinkTarget } from '../lib/elementLink'
+
+async function copyImageUrl(frame: Frame) {
+  const notify = useStore.getState().pushNotice
+  try {
+    await navigator.clipboard.writeText(`${location.origin}/i/${frame.id}.png?scale=2`)
+    notify(translate('stage.imageUrlCopied'))
+  } catch (err) {
+    notify(errorMessage(err, translate('stage.copyImageUrlFailed')))
+  }
+}
 
 /** "Set as thumbnail" (or back to the default): shown at once, put back if the save fails. */
 async function setThumbnail(frame: Frame, picked: boolean) {
@@ -33,17 +57,7 @@ async function setThumbnail(frame: Frame, picked: boolean) {
     const current = useStore.getState()
     if (current.canvas?.id === frame.canvasId && (current.canvas.thumbnailFrameId ?? null) === next)
       current.setThumbnailLocal(before)
-    s.pushNotice(errorMessage(err, translate('stage.thumbnailFailed')))
-  }
-}
-
-async function copyImageUrl(frame: Frame) {
-  const notify = useStore.getState().pushNotice
-  try {
-    await navigator.clipboard.writeText(`${location.origin}/i/${frame.id}.png?scale=2`)
-    notify(translate('stage.imageUrlCopied'))
-  } catch (err) {
-    notify(errorMessage(err, translate('stage.copyImageUrlFailed')))
+    tellEditFailed(translate('stage.thumbnailFailed'), { error: err, frameId: frame.id, canvasId: frame.canvasId })
   }
 }
 
@@ -64,11 +78,12 @@ type FrameMenuItemsProps = FrameMenuProps & {
   setSavingApproval: (saving: boolean) => void
 }
 
-/** Right-click menu for a frame. FrameView owns the trigger, and passes the
- *  point the right-click happened at — Paste lands there.
+/** Right-click menu for a frame, opened by FrameView or a Layers row through
+ *  `useContextMenu`, which passes the point the right-click happened at —
+ *  Paste lands there.
  *
- *  Every frame and every Layers row keeps one mounted while closed, so it
- *  holds plain state alone: the store reads live in the items, which Radix
+ *  It is mounted only once it has been opened (and stays, for its dialogs,
+ *  until another menu opens); the store reads live in the items, which Radix
  *  mounts only while the menu is open. */
 export function FrameContextMenu({ frame, at, element }: FrameMenuProps) {
   /* the frames Export… acts on: this one, or the selection it belongs to */
@@ -145,15 +160,17 @@ function FrameMenuItems({
     /* locked frames stay, as they do on ⌫ */
     deleteFramesTracked(groupFrames().filter((f) => !f.locked))
   }
-  const allReady = useStore((s) => {
-    const ids = s.selectedIds.includes(frame.id) ? s.selectedIds : [frame.id]
-    const group = s.canvas?.frames.filter((f) => ids.includes(f.id)) ?? [frame]
-    return group.every((f) => f.approval?.status === 'ready_for_dev')
+  const statuses = useFrameStatuses()
+  /* the status every frame in the group shares, if they share one */
+  const sharedStatus = useStore((s) => {
+    const group = s.canvas?.frames.filter((f) => groupIds.includes(f.id)) ?? [frame]
+    const ids = new Set(group.map((f) => frameStatusOf(f.approval, statuses).id))
+    return ids.size === 1 ? [...ids][0] : undefined
   })
-  async function changeApproval() {
+  async function changeStatus(status: FrameStatus) {
     setSavingApproval(true)
     try {
-      await setFramesApproval(groupFrames(), allReady ? 'draft' : 'ready_for_dev')
+      await setFramesStatus(groupFrames(), status)
     } finally {
       setSavingApproval(false)
     }
@@ -179,7 +196,7 @@ function FrameMenuItems({
         <>
           <ContextMenuItem
             disabled={!hasFrameClip()}
-            onSelect={() => pasteFrameAtScreen(frame.canvasId, at.current.x, at.current.y)}
+            onSelect={() => pasteFrameClip(frame.canvasId, groupSize === 1 ? frame : undefined, at.current)}
           >
             {t('stage.paste')}
             <MenuHint>{MOD_KEY}V</MenuHint>
@@ -225,6 +242,7 @@ function FrameMenuItems({
       <ContextMenuItem onSelect={() => void copyImageUrl(frame)}>{t('stage.copyImageUrl')}</ContextMenuItem>
       <ContextMenuItem onSelect={() => onExport(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
       <ContextMenuItem onSelect={onHistory}>{t('stage.versionHistory')}</ContextMenuItem>
+      {clientIntegrations.map(({ id, FrameMenuItem }) => FrameMenuItem && <FrameMenuItem key={id} frame={frame} />)}
       {!readOnly && groupSize === 1 && (
         <ContextMenuItem onSelect={() => void setThumbnail(frame, !isThumbnail)}>
           {isThumbnail ? t('stage.removeThumbnail') : t('stage.setAsThumbnail')}
@@ -233,13 +251,25 @@ function FrameMenuItems({
       {!readOnly && (
         <>
           <ContextMenuSeparator />
-          <ContextMenuItem
-            disabled={!approver || savingApproval || (!allReady && (pendingSave || streaming))}
-            onSelect={() => void changeApproval()}
-          >
-            {allReady ? t('stage.moveToDraft') : t('stage.markReadyForDev')}
-            {groupSize > 1 && <MenuHint>{t('stage.framesCount', { count: groupSize })}</MenuHint>}
-          </ContextMenuItem>
+          <ContextMenuSub>
+            <ContextMenuSubTrigger disabled={!approver || savingApproval}>
+              {groupSize > 1 ? t('stage.setStatusOf', { count: groupSize }) : t('stage.setStatus')}
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {statuses.map((status) => (
+                <ContextMenuItem
+                  key={status.id}
+                  data-status={status.id}
+                  disabled={status.id === sharedStatus || (isSignOff(status.category) && (pendingSave || streaming))}
+                  onSelect={() => void changeStatus(status)}
+                >
+                  <StatusDot status={status} />
+                  {status.name}
+                  {status.id === sharedStatus && <CheckIcon width={14} height={14} className="ml-auto" aria-hidden />}
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
           <ContextMenuSeparator />
           <MoveToPageMenu frames={groupFrames()} />
           <ContextMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>

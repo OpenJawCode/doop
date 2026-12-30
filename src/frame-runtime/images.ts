@@ -1,9 +1,12 @@
+import { unwrapOpacity, withOpacity } from '../lib/fillOpacity'
+import { candidate } from './textCandidate'
 import type { ElementInfo } from '../lib/frameBridge'
-import { viewX } from './bleed'
+import { designRect, viewX } from './bleed'
 import { isLocked, styleTarget } from './dom'
 import { px } from './cssValues'
-import { candidate, postEdited } from './edit'
-import { cssPath, designRect, ownRotation, renderedBox, renderScale } from './geometry'
+import { elementPath } from '../../shared/elementPath'
+import { inOpenText, postEdited } from './save'
+import { ownRotation, renderedBox, renderScale } from './geometry'
 import { endStyleEdit, flushStyleSave, styleEdit } from './styles'
 import type { Rect, Size } from './types'
 
@@ -33,65 +36,6 @@ export interface ImageCropTarget {
 
 export type ImageCropQuery = { selector: string } | { selector?: undefined; x: number; y: number }
 
-let cropEditingTarget: { selector: string; kind: 'img' | 'background' } | null = null
-/** Original inline `background-image` saved while hiding a background in crop mode
- *  (needed because an inline `!important` declaration outranks stylesheet rules). */
-let hiddenCropBg: { el: HTMLElement; value: string; priority: string } | null = null
-
-function restoreBackgroundImage(el: HTMLElement, value: string, priority: string): void {
-  if (value) el.style.setProperty('background-image', value, priority)
-  else el.style.removeProperty('background-image')
-  if (!el.getAttribute('style')) el.removeAttribute('style')
-}
-
-function restoreLiveCropBg(): void {
-  if (!hiddenCropBg) return
-  const { el, value, priority } = hiddenCropBg
-  hiddenCropBg = null
-  restoreBackgroundImage(el, value, priority)
-}
-
-/** Restore any temporarily hidden inline `background-image` on a serialized clone. */
-export function restoreCropBgInClone(root: HTMLElement): void {
-  /* the hidden background may be the root's own (a background on `html`) */
-  const marked = root.matches('[data-v-crop-bg-hidden]')
-    ? root
-    : root.querySelector<HTMLElement>('[data-v-crop-bg-hidden]')
-  if (marked && hiddenCropBg) {
-    restoreBackgroundImage(marked, hiddenCropBg.value, hiddenCropBg.priority)
-  }
-}
-
-export function syncCropVisibility(afterMorph = false): void {
-  if (afterMorph) hiddenCropBg = null
-  else restoreLiveCropBg()
-  document.querySelectorAll('[data-v-crop-hidden]').forEach((el) => {
-    el.removeAttribute('data-v-crop-hidden')
-  })
-  document.querySelectorAll('[data-v-crop-bg-hidden]').forEach((el) => {
-    el.removeAttribute('data-v-crop-bg-hidden')
-  })
-  if (!cropEditingTarget) return
-  const el = styleTarget(cropEditingTarget.selector)
-  if (!el) return
-  if (cropEditingTarget.kind === 'img') {
-    el.setAttribute('data-v-crop-hidden', '')
-  } else {
-    hiddenCropBg = {
-      el,
-      value: el.style.getPropertyValue('background-image'),
-      priority: el.style.getPropertyPriority('background-image'),
-    }
-    el.setAttribute('data-v-crop-bg-hidden', '')
-    el.style.setProperty('background-image', 'none', 'important')
-  }
-}
-
-export function setCropEditing(selector: string | null, kind: 'img' | 'background' = 'img'): void {
-  cropEditingTarget = selector ? { selector, kind } : null
-  syncCropVisibility()
-}
-
 export function imageFill(el: Element, cs: CSSStyleDeclaration): ImageFill | null {
   if (el.tagName === 'IMG') {
     const img = el as HTMLImageElement
@@ -107,7 +51,7 @@ export function imageFill(el: Element, cs: CSSStyleDeclaration): ImageFill | nul
     }
   }
   // A single CSS image fill; leave gradients and layered backgrounds intact.
-  const match = cs.backgroundImage.match(/^url\("([^"]*)"\)$/)
+  const match = unwrapOpacity(cs.backgroundImage).image.match(/^url\("([^"]*)"\)$/)
   return match
     ? {
         kind: 'background',
@@ -130,7 +74,7 @@ export function imageCropTarget(query: ImageCropQuery): ImageCropTarget | null {
     if (!hit || isLocked(hit)) return null
     if (hit.tagName !== 'IMG' && candidate(hit)) return null
     el = hit
-    selector = hit === document.documentElement ? 'html' : hit === document.body ? 'body' : cssPath(hit)
+    selector = hit === document.documentElement ? 'html' : hit === document.body ? 'body' : elementPath(hit)
   }
   if (!el || !selector || isLocked(el)) return null
   const cs = getComputedStyle(el)
@@ -175,7 +119,8 @@ export function imageCropTarget(query: ImageCropQuery): ImageCropTarget | null {
     boxInset,
     rotation,
     borderRadius: cs.borderRadius || '0px',
-    opacity: Number.isFinite(parsedOpacity) ? parsedOpacity : 1,
+    opacity:
+      (Number.isFinite(parsedOpacity) ? parsedOpacity : 1) * (img ? 1 : unwrapOpacity(cs.backgroundImage).opacity),
     naturalWidth: img && img.naturalWidth > 0 ? img.naturalWidth : null,
     naturalHeight: img && img.naturalHeight > 0 ? img.naturalHeight : null,
   }
@@ -230,8 +175,9 @@ export function replaceImage(
     }
     img.src = url
   } else {
-    el.style.setProperty('background-image', 'url(' + JSON.stringify(url) + ')', 'important')
+    const layer = withOpacity('url(' + JSON.stringify(url) + ')', unwrapOpacity(cs.backgroundImage).opacity)
+    el.style.setProperty('background-image', layer, 'important')
   }
-  postEdited(true)
+  postEdited(true, inOpenText(el))
   return true
 }

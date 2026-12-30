@@ -103,7 +103,8 @@ export const home: Catalog['home'] = {
   draftsAria: 'Rascunhos por prompt: {count}',
   drafts: { one: '{count} rascunho', other: '{count} rascunhos' },
   draftsCaption: 'Rascunhos por prompt',
-  draftsDescription: { one: 'Uma versão do briefing', other: '{count} versões, lado a lado, para escolher' },
+  singleDraftDescription: 'Uma versão do briefing',
+  multipleDraftsDescription: '{count} versões, lado a lado, para escolher',
   draftsCustom: 'Personalizado',
   draftsCustomDescription: 'Qualquer número',
   draftsFewer: 'Menos rascunhos',
@@ -193,4 +194,5 @@ export const home: Catalog['home'] = {
   moving: 'Movendo…',
   moveCanvas: 'Mover canvas',
   moveFailed: 'Não foi possível mover o canvas',
+  deleteFailed: 'Não foi possível excluir o canvas',
 }

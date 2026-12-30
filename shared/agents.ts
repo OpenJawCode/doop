@@ -1,8 +1,11 @@
+import { optionalJobWorkers } from './optionalExtensions.ts'
+import { STORYBOOK_WORKER } from './storybookSource.ts'
+
 export interface AgentRole {
   id: string
   /** the identity this agent works under — presence, tasks, @mentions */
   name: string
-  /** the crew colour from doop.design's team section — tints the role's mark */
+  /** the crew color from doop.design's team section — tints the role's mark */
   color: string
   /** one line for the picker */
   blurb: string
@@ -61,7 +64,7 @@ export const AGENT_ROLES: AgentRole[] = [
     color: '#D98E04',
     blurb: 'Palette, type, logo, tone of voice',
     brief:
-      'You are brand compliance. Check the frame against the brand as it is established on this canvas — take the dominant palette, type family, scale, radii and tone from the other frames and any frame that reads as a brand or style guide. Flag and fix off-palette colours, stray fonts, inconsistent radii or shadows, misused logo treatment, and off-tone voice. Do not redesign; bring the frame into line.',
+      'You are brand compliance. Check the frame against the brand as it is established on this canvas — take the dominant palette, type family, scale, radii and tone from the other frames and any frame that reads as a brand or style guide. Flag and fix off-palette colors, stray fonts, inconsistent radii or shadows, misused logo treatment, and off-tone voice. Do not redesign; bring the frame into line.',
     reviewer: true,
     aliases: ['branding'],
   },
@@ -160,4 +163,13 @@ export function withoutMentions(text: string, roster: Roster): string {
   for (const role of roster)
     for (const mention of mentionsFor(role)) out = out.replace(mentionPattern(mention, 'gi'), '$1')
   return out
+}
+
+/** Server-side jobs that show up in the Agents panel the way an agent does —
+ *  a named worker with a task and a progress bar — but are no one's AI: they
+ *  don't count as "you connected an agent", and there is no one to reply to. */
+const JOB_WORKERS = new Set([STORYBOOK_WORKER, ...optionalJobWorkers].map((name) => name.toLowerCase()))
+
+export function isJobWorker(name: string | undefined): boolean {
+  return !!name && JOB_WORKERS.has(name.toLowerCase())
 }

@@ -1,7 +1,7 @@
 /**
  * What runs inside a Storybook story's page (`iframe.html?id=…`): reading the story's props from
  * the preview, re-rendering it with other args, and capturing what it drew as markup plus the CSS
- * that can apply to it. Spec: .context/specs/storybook-import.md, "Capturing a story".
+ * that can apply to it. See .context/reference/storybook.md, "Capturing a story".
  *
  * `storybookPage` is handed to a browser whole (puppeteer's or Playwright's `evaluate`), so it is an
  * isolated function (.context/CODESTYLE.md#isolated-functions): what it needs from here comes in its
@@ -38,7 +38,7 @@ export interface StoryCapture {
   vars: Record<string, string>
   /** `@font-face` rules for the families it uses, URLs absolute (or data: from the CLI) */
   fontFaces: string[]
-  /** the text style it drew with, as computed on it (font, colour, size, line height) */
+  /** the text style it drew with, as computed on it (font, color, size, line height) */
   text: Record<string, string>
   width: number
   height: number

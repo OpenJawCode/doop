@@ -24,11 +24,12 @@ import { DEVICE_FONTS } from '../lib/deviceFonts'
 import { fontStack, libraryFamilies } from '../../shared/fonts'
 import { WEB_FONTS, webFontStack } from '../../shared/webFonts'
 import { api } from '../lib/api'
-import { recordUpdate, trackSave } from '../lib/history'
+import { commitFrameEdit } from '../lib/frameMutations'
 import { usePageCanvas } from '../lib/pages'
 import { Button } from './ui/button'
 import { Pressable } from './ui/pressable'
 import { Input } from './ui/input'
+import { ColorSwatch } from './ui/property-field'
 import { ListHint } from './ui/list'
 import { Modal, ModalActions, ModalLede, ModalSpacer, ModalTitle } from './ui/modal'
 import { sectionHeading } from './PagesPanel'
@@ -63,11 +64,6 @@ import {
 import { type PlainMessageKey, useT } from '@/lib/i18n'
 import { useValueScrub } from '@/hooks/use-value-scrub'
 import { cn } from '@/lib/utils'
-
-/* One array for "none": a selector must answer the same reference for the same state
- * (zustand 5 reads it through useSyncExternalStore), and a fresh `[]` each call never settles. */
-const NO_TOKENS: DesignToken[] = []
-const NO_THEMES: string[] = []
 
 /** The i18n label of each token type, in the add menu's wording. */
 export const TOKEN_TYPE_LABEL: Record<TokenType, PlainMessageKey> = {
@@ -119,6 +115,10 @@ function firstMessage(e: unknown, fallback: string): string {
 }
 
 const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
+
+/* stable empty lists, so a canvas without tokens does not re-render the tab on every store update */
+const NO_TOKENS: readonly DesignToken[] = []
+const NO_THEMES: readonly string[] = []
 
 /** The Tokens tab: the canvas's design tokens by type, shown under one
  *  theme at a time, with the theme picker and the add button on one line. */
@@ -177,9 +177,7 @@ export function TokensSection() {
       const before = frame.html
       const html = withFrameTheme(before, theme)
       if (html === before) continue
-      useStore.getState().patchFrameLocal(frame.id, { html })
-      recordUpdate(frame.id, { html: before }, { html }, true)
-      trackSave(api.updateFrame(frame.id, { html }).catch(console.error))
+      commitFrameEdit(frame.id, { html: before }, { html }, true)
     }
   }
 
@@ -327,7 +325,7 @@ export function TokensSection() {
   )
 }
 
-/** A colour's resolved swatch; other types show a quiet type mark. */
+/** A color's resolved swatch; other types show a quiet type mark. */
 export function TokenSwatch({
   token,
   tokens,
@@ -633,7 +631,7 @@ function splitLength(value: string): { number: string; unit: string } | null {
 }
 
 /** A token value edited the way its type wants: a swatch and hex for a
- *  colour, a font list, a weight list, a number with its unit, a ratio. A
+ *  color, a font list, a weight list, a number with its unit, a ratio. A
  *  value the control cannot read (a calc(), an alias an agent wrote) falls
  *  back to text. */
 function ValueInput({
@@ -661,6 +659,7 @@ function ValueInput({
   const parsedForScrub = numeric && value ? splitLength(value) : null
   /* an empty field (a theme following the default) scrubs from zero in the type's unit */
   const scrubUnit = parsedForScrub?.unit || (kind === 'length' ? (type === 'letterSpacing' ? 'em' : 'px') : '')
+  const numberInput = useRef<HTMLInputElement>(null)
   const scrub = useValueScrub({
     value: value ? (parsedForScrub?.number ?? '') : '0',
     enabled:
@@ -668,6 +667,11 @@ function ValueInput({
     min: kind === 'opacity' ? 0 : -Infinity,
     max: kind === 'opacity' ? 1 : Infinity,
     onChange: (next) => onChange(`${next}${scrubUnit}`),
+    /* a click on the glyph edits the number, as a click on a Design panel field's unit does */
+    onClick: () => {
+      numberInput.current?.focus()
+      numberInput.current?.select()
+    },
   })
   const canReset = !!onReset && value.trim() !== '' && !disabled
   /* the field with the reset sitting inside its right end */
@@ -709,12 +713,12 @@ function ValueInput({
         )}
         title={scrub.canScrub ? t('inspector.scrubHint') : undefined}
         onPointerDown={scrub.onPointerDown}
-        onClick={(e) => scrub.canScrub && e.preventDefault()}
         aria-hidden
       >
         <Glyph className="size-3.5" />
       </span>
       <Input
+        ref={numberInput}
         type="number"
         variant="bare"
         inputSize="auto"
@@ -740,25 +744,15 @@ function ValueInput({
 
   let control: ReactNode
   if (kind === 'color') {
-    const hex = /^#[0-9a-f]{6}$/i.test(value.trim()) ? value.trim() : '#ffffff'
     control = (
       <>
-        <label
-          className="relative size-8 flex-none cursor-pointer overflow-hidden rounded-control shadow-ring"
-          style={{ background: value || 'transparent' }}
-          title={t('inspector.pickColour')}
-        >
-          <Input
-            type="color"
-            variant="bare"
-            inputSize="auto"
-            aria-label={t('inspector.pickColour')}
-            className="absolute -inset-2 h-auto cursor-pointer opacity-0"
-            value={hex}
-            disabled={disabled}
-            onChange={(e) => onChange(e.target.value)}
-          />
-        </label>
+        <ColorSwatch
+          className="size-8 rounded-control shadow-ring"
+          label={t('inspector.pickColor')}
+          value={value}
+          disabled={disabled}
+          onCommit={onChange}
+        />
         {withReset(
           <Input
             variant="well"
@@ -900,7 +894,6 @@ function ValueInput({
 
 /** One row of the token form: the label in a fixed column, the control filling the rest. */
 function Row({ label, children }: { label: string; children: ReactNode }) {
-  /* a div, not a label: a colour row holds a swatch label of its own */
   return (
     <div className="grid grid-cols-[132px_minmax(0,1fr)] items-center gap-3">
       <span data-row-label className="text-label text-ink-soft">

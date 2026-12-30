@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc"],
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
   "categories": {
     "correctness": "error"
   },
@@ -16,12 +16,16 @@
     "node_modules/",
     "desktop/src-tauri/target/",
     "desktop/src-tauri-chromium/target/",
-    "public/figma-plugin/",
     "public/cli/",
+    "public/optional/",
+    "public/*-plugin/",
     "cli/dist/",
     "vscode-extension/out/",
     "vscode-extension/dist/",
-    "storybook-static/"
+    "storybook-static/",
+    "generated/",
+    "actors/actor-db/migrations/",
+    "data/"
   ],
   // The whole correctness category is on for every plugin above, so an oxlint upgrade's new correctness rules apply
   // without a config change.
@@ -122,7 +126,7 @@
     },
     {
       // Plain JavaScript no type check sees: a name nothing declares is an error. `no-undef` is still a nursery
-      // rule in oxlint, so no category switches it on; tests/portedLintRules.test.ts checks it keeps reporting.
+      // rule in oxlint, so no category switches it on; tests/portedLintRules.fast.test.ts checks it keeps reporting.
       "files": ["**/*.{js,mjs,cjs}"],
       "rules": {
         "no-undef": "error"
@@ -158,9 +162,12 @@
       }
     },
     {
-      // Repo maintenance scripts, the iOS dev helpers and the desktop release scripts: plain ESM run directly by node
-      // or bun, so they get node globals rather than the browser set.
-      "files": ["scripts/**/*.{js,mjs}", "ios/scripts/**/*.{js,mjs}", "desktop/scripts/**/*.{js,mjs}"],
+      "files": [
+        "scripts/**/*.{js,mjs}",
+        "ios/scripts/**/*.{js,mjs}",
+        "android/scripts/**/*.{js,mjs}",
+        "desktop/scripts/**/*.{js,mjs}"
+      ],
       "globals": {
         "process": "readonly",
         "console": "readonly",
@@ -208,18 +215,21 @@
       "files": [
         "shared/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
         "src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "actors/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
         "server/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
       ],
       "jsPlugins": ["./scripts/lint-import-boundaries.mjs"],
       "rules": {
-        "boundaries/layers": "error"
+        "boundaries/layers": "error",
+        "boundaries/server-areas": "error",
+        "import/no-cycle": "error"
       }
     },
     {
       // Every environment variable is declared once in server/env.ts, typed and validated at boot; the rest of the
       // server reads `env.X` from there. The Gemini cloud worker is its own process with its own three variables.
       "files": ["server/**/*.ts"],
-      "excludeFiles": ["server/env.ts", "server/geminiCloudWorker.ts", "server/geminiCloudWorkerMain.ts"],
+      "excludeFiles": ["server/env.ts", "server/models/geminiCloudWorker.ts", "server/models/geminiCloudWorkerMain.ts"],
       "jsPlugins": [{ "name": "eslint-js", "specifier": "oxlint-plugin-eslint" }],
       "rules": {
         "eslint-js/no-restricted-syntax": [
@@ -243,17 +253,49 @@
       }
     },
     {
+      // A *.fast.test.ts file runs in the unit-fast project without isolation (vite.config.ts), so it mocks no
+      // module, stubs no global or env, fakes no timers and asks for no DOM environment.
+      "files": ["tests/**/*.fast.test.{ts,tsx}", "addons/tests/**/*.fast.test.{ts,tsx}"],
+      "jsPlugins": ["./scripts/lint-fast-tests.mjs"],
+      "rules": {
+        "fast-tests/no-isolated-apis": "error"
+      }
+    },
+    {
+      // How files are named (.context/CODESTYLE.md#file-names): this override and the two after it. Where two match a
+      // file, the later one counts. cli/doop-storybook.ts has the name of the command it is built into.
+      "files": ["{server,shared,actors,cli,tests}/**", "src/{lib,frame-runtime}/**", "vscode-extension/src/**"],
+      "excludeFiles": ["cli/doop-storybook.ts"],
+      "rules": {
+        "unicorn/filename-case": ["error", { "case": "camelCase" }]
+      }
+    },
+    {
+      // A component, page or context has the name it exports; hooks and helpers beside it are camelCase.
+      "files": ["src/*", "src/{components,integrations,pages,stories}/**"],
+      "rules": {
+        "unicorn/filename-case": ["error", { "cases": { "camelCase": true, "pascalCase": true } }]
+      }
+    },
+    {
+      // Scripts are named like commands, and shadcn's generator names its files this way in the two src/ folders.
+      "files": ["scripts/**", "ios/scripts/**", "desktop/scripts/**", "src/components/ui/**", "src/hooks/**"],
+      "rules": {
+        "unicorn/filename-case": ["error", { "case": "kebabCase" }]
+      }
+    },
+    {
       // The component layer: a screen under src/pages, src/components or src/integrations uses the ui primitives, not
       // <button>/<input>/<select>/<textarea> or a role="button" div, sizes type and corners with the named steps (no
       // text-[Npx] / rounded-[Npx], no stock text-sm / rounded-lg, no leading-[…] / tracking-[…]), stops at
-      // font-semibold, and colours with tokens, not hex. The primitives themselves (src/components/ui) are where raw
+      // font-semibold, and colors with tokens, not hex. The primitives themselves (src/components/ui) are where raw
       // elements and exact values belong. Stories (src/stories) are the catalogue, not screens.
       //
       // Each class-name pattern is matched in string literals and in template-literal chunks alike (className
       // strings, cn() and cva() arguments), so it is listed twice. Its prefix `(^|[\s:!])` lets a variant (`md:`,
       // `hover:`, `[&>svg]:`) or Tailwind's `!` sit before the utility, and a stock name ends at `($|[^\w-])`:
       // whitespace, a modifier slash, a quote or the end of the string, so `text-smoke` and `rounded-full` never
-      // match. esquery reads a regex up to the next slash, so the patterns avoid `/`. `text-[#…]` is a colour, which
+      // match. esquery reads a regex up to the next slash, so the patterns avoid `/`. `text-[#…]` is a color, which
       // the hex selector reports instead of the type-scale one.
       "files": ["src/pages/**/*.tsx", "src/components/**/*.tsx", "src/integrations/**/*.tsx"],
       "excludeFiles": ["src/components/ui/**"],
@@ -319,11 +361,11 @@
           },
           {
             "selector": "Literal[value=/(^|[\\s:!])(bg|text|border)-\\[#/]",
-            "message": "Use a colour token (bg-line, text-ink-soft, bg-brand, bg-success, border-line…) from .context/DESIGN.md, not a hex value: tokens flip with the theme."
+            "message": "Use a color token (bg-line, text-ink-soft, bg-brand, bg-success, border-line…) from .context/DESIGN.md, not a hex value: tokens flip with the theme."
           },
           {
             "selector": "TemplateElement[value.cooked=/(^|[\\s:!])(bg|text|border)-\\[#/]",
-            "message": "Use a colour token (bg-line, text-ink-soft, bg-brand, bg-success, border-line…) from .context/DESIGN.md, not a hex value: tokens flip with the theme."
+            "message": "Use a color token (bg-line, text-ink-soft, bg-brand, bg-success, border-line…) from .context/DESIGN.md, not a hex value: tokens flip with the theme."
           }
         ]
       }
