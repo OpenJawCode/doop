@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { feedbackAudience, feedbackDestination, feedbackReply } from '../shared/agentFeedbackReply.ts'
-import { guideFor } from '../server/guide.ts'
+import { guideFor } from '../server/agents/guide.ts'
 
 describe('feedbackDestination', () => {
   it('is the hosted team only on the hosted origins', () => {

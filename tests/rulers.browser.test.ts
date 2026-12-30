@@ -1,16 +1,21 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { HTTPRequest, Page } from 'puppeteer-core'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import type { Canvas, CanvasGuide, ElementComment, Frame } from '../shared/types'
 
 declare global {
   interface Window {
     rulersHarness: {
+      showLimitWall(): void
       seed: (canvas: Canvas) => void
       viewport: (viewport: { x: number; y: number; zoom: number }) => void
       comments: (comments: ElementComment[]) => void
       select: (ids: string[]) => void
+      prototype: (on: boolean) => void
+      pick: (frameId: string, selector: string) => void
+      picked: () => { frameId: string; selector: string } | null
+      page: (id: string) => void
       state: () => {
         rulers: boolean
         frames: Frame[]

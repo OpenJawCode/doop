@@ -3,91 +3,16 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  canvasesWithOpenTasks: async () => [],
-  canvasesWithWaitingCards: async () => [],
-  canvasesWithWaitingComments: async () => [],
-  canvasesWithWaitingFeedback: async () => [],
-  claimCanvasRow: () => {},
-  commentWritePending: () => false,
-  componentWritePending: () => false,
-  deleteCanvas: () => {},
-  deleteCanvasRow: () => {},
-  deleteCanvasRowOnlyFor: () => {},
-  deleteComponent: () => {},
-  deleteFrame: () => {},
-  deleteGuideline: () => {},
-  deleteLibraryComponent: () => {},
-  deleteMember: () => {},
-  deleteMemberships: () => {},
-  deleteReference: () => {},
-  deleteToken: () => {},
-  feedbackCanvasId: async () => undefined,
-  flush: async () => {},
-  frameWritePending: () => false,
-  getFrameVersion: async () => undefined,
-  hasOpenAgentComments: async () => false,
-  hydrate: async () => ({}),
-  importLegacyJson: () => {},
-  insertCanvas: () => {},
-  listFrameVersions: async () => [],
-  listGuidelineVersions: async () => [],
-  loadFrameHtml: async () => undefined,
-  loadLibraryComponents: async () => [],
-  loadOneFrameHtml: async () => undefined,
-  lostTaskWrites: () => [],
-  pendingComponentWrites: () => {},
-  pendingWrites: () => [],
-  readActivity: async () => [],
-  readCanvasesOnlyFor: async () => [],
-  readCommentCanvas: async () => undefined,
-  readComments: async () => [],
-  readComponentRevisions: async () => [],
-  readRecentActivity: async () => [],
-  readTaskSummaries: async () => [],
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  refreshAssetRefs: () => {},
-  restFramesThrough: async () => [],
-  retryFrameWrite: () => {},
-  saveActivity: () => {},
-  saveCanvas: () => {},
-  saveCanvasCopy: () => {},
-  saveComment: () => {},
-  saveCommentNow: () => {},
-  saveComponent: () => {},
-  saveDecision: () => {},
-  saveFeedback: () => {},
-  saveFrame: () => {},
-  saveFrameNow: () => {},
-  saveFramePage: () => {},
-  saveFrameVersion: () => {},
-  saveGuideline: () => {},
-  saveGuidelineVersion: () => {},
-  saveLibraryComponent: () => {},
-  saveMember: () => {},
-  saveMemberRole: () => {},
-  savePageCopy: () => {},
-  saveProposal: () => {},
-  saveReference: () => {},
-  saveTask: () => {},
-  saveToken: () => {},
-  settleInterruptedWork: async () => {},
-  settleWrites: async () => {},
-  taskCanvasId: async () => undefined,
-  taskWritesPending: () => false,
-  viewAssetsThrough: () => {},
-  writeCanvasAccess: () => {},
-  writeCanvasListing: () => {},
-  writeFailureCounts: () => ({}),
-}))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 
-import { buildMcpServer } from '../server/mcp.ts'
-import { store } from '../server/store.ts'
-import * as propagation from '../server/propagation.ts'
+import { buildMcpServer } from '../server/agents/mcp.ts'
+import { store } from '../server/canvas/store.ts'
+import * as propagation from '../server/canvas/frames/propagation.ts'
 import { searchHtml } from '../shared/canvasSearch.ts'
-import { edgeNote, searchCanvas, SEARCH_BUDGET_MS } from '../server/canvasSearch.ts'
-import type { CanvasSearchResult } from '../server/canvasSearch.ts'
+import { edgeNote, searchCanvas, SEARCH_BUDGET_MS } from '../server/agents/canvasSearch.ts'
+import type { CanvasSearchResult } from '../server/agents/canvasSearch.ts'
 import type { Canvas } from '../shared/types.ts'
 
 const OWNER = 'owner-1'

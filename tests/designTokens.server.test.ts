@@ -66,7 +66,7 @@ describe('design tokens over REST', () => {
     expect(tailwind).toContain('@theme {')
     expect(tailwind).toContain('  --spacing-4: 16px;')
     const md = await (await owner.get(`/api/canvases/${canvasId}/tokens?format=md`)).text()
-    expect(md).toContain('### Colour')
+    expect(md).toContain('### Color')
     const guide = await (await owner.get(`/api/canvases/${canvasId}/styleguide.md`)).text()
     expect(guide).toContain('# Tokens — styleguide')
     expect(guide).toContain('## Design tokens')
@@ -177,6 +177,51 @@ describe('design tokens over MCP', () => {
     const canvas = await mcpCall(ownerKey, 'get_canvas', { canvas_id: canvasId, agent_name: 'Tester' })
     expect(canvas.text).toContain('"--color-primary"')
     expect(canvas.text).toContain('var(--name)')
+  })
+
+  it('previews a token through aliases, component rules and unresolved names without writes', async () => {
+    const id = (await (await owner.post('/api/canvases', { name: 'Impact' })).json()).id
+    const path = '/api/canvases/' + id
+    const send = async (kind: string, input: object) => {
+      const res = await owner.post(path + '/' + kind, input)
+      expect(res.status).toBe(200)
+      return res.json()
+    }
+    await send('tokens', {
+      tokens: [
+        { name: '--ink', type: 'color', value: '#111' },
+        { name: '--alias', type: 'color', value: 'var(--ink)' },
+        { name: '--label', type: 'color', value: 'var(--alias)' },
+      ],
+    })
+    await send('components', { name: 'Tag', html: '<button class="tag">Tag</button>', css: '.tag{color:var(--label)}' })
+    const tag = await send('frames', { name: 'Uses tag', html: '<main><doop-use component="Tag"></doop-use></main>' })
+    const absent = await send('frames', {
+      name: 'Unresolved',
+      html: '<div style="color:var(--new-name, red)">Text</div>',
+    })
+    const snapshot = async () => (await (await owner.get(path)).json()).frames
+    const before = await snapshot()
+    const preview = async (name: string, extra = {}) => {
+      const result = await mcpCall(ownerKey, 'get_tokens', { canvas_id: id, impact_of: name, ...extra })
+      expect(result.isError, result.text).toBe(false)
+      return JSON.parse(result.text).impact
+    }
+    const impact = await preview('--ink')
+    expect(impact).toMatchObject({
+      coverage: 'complete',
+      defined: true,
+      total_frames: before.length,
+      checked: before.length,
+    })
+    expect(impact.frames).toContainEqual(expect.objectContaining({ id: tag.id }))
+    expect(impact.frames).not.toContainEqual(expect.objectContaining({ id: absent.id }))
+    expect(await preview('--new-name')).toMatchObject({ defined: false, frames: [{ id: absent.id }] })
+    expect(await preview('--unrelated')).toMatchObject({ frames: [] })
+    expect(
+      (await mcpCall(ownerKey, 'get_tokens', { canvas_id: id, impact_of: '--ink', impact_after: 'gone' })).isError,
+    ).toBe(true)
+    expect(await snapshot()).toEqual(before)
   })
 
   it('creates, renames and deletes with in-band results', async () => {

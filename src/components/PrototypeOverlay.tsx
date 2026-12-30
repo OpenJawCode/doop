@@ -4,6 +4,8 @@ import { canvasPages, framePageId } from '../../shared/pages'
 import { DEFAULT_PROTO_DURATION, targetsFrame, type Interaction } from '../../shared/prototype'
 import { screenPx } from '../lib/layoutZoom'
 import { useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
+import { useCamera } from '../lib/camera'
 import { usePageCanvas } from '../lib/pages'
 import { inspectElement, onFrameChange, scanHotspots, type ScannedHotspot } from '../lib/frameBridge'
 import { elementInteractions, saveInteractions } from '../lib/prototype'
@@ -20,12 +22,13 @@ import {
 } from './ui/icons'
 import { t as translate, useT, type PlainMessageKey } from '@/lib/i18n'
 
-/** What a link without a connector says, as its action badge shows it: a
+/** What a link without a connector says, as Figma's action badges do: a
  *  glyph for the kind of jump, and the place it lands for the tooltip — a
  *  name or URL from the design as `text`, or a word of the editor's own as a
  *  `message` translated on render. A `missing` target wears the failure tint. */
 type LinkLabel = { icon: ComponentType<IconProps>; missing?: boolean } & (
-  { text: string } | { message: PlainMessageKey }
+  | { text: string }
+  | { message: PlainMessageKey }
 )
 
 /** A connector-less link's hotspot, waiting for its badge's place. */
@@ -72,7 +75,7 @@ function badgeArc(from: { x: number; y: number }, badge: Rect, peak: number): st
   return `M ${from.x} ${from.y} C ${from.x + span * 0.2} ${lift}, ${to.x - span * 0.3} ${lift}, ${to.x} ${to.y}`
 }
 
-/* The marks in screen px: the action badge's side, its distance from the
+/* Figma's marks in screen px: the action badge's side, its distance from the
    hotspot, how far its middle sits above the hotspot's, the space kept
    between two badges, and the radius of the hollow node links leave from */
 const BADGE = 24
@@ -127,7 +130,7 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
   const [scans, setScans] = useState<Record<string, ScannedHotspot[]>>({})
   /* the badges and nodes are laid out in JS at their on-screen size (layoutBadges,
      placeNode), which CSS cannot do from --zoom: prototype mode renders this on a zoom */
-  const zoom = useStore((s) => s.viewport.zoom)
+  const zoom = useCamera((s) => s.viewport.zoom)
   const picked = useStore((s) => s.selectedElement)
   const selectedIds = useStore((s) => s.selectedIds)
   const fullCanvas = useStore((s) => s.canvas)
@@ -214,7 +217,7 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
   /* every hotspot drawn, once each: badges and nodes keep clear of them */
   const spots = useMemo(() => [...new Set(links.map((link) => link.box))], [links])
 
-  /* the links without a connector get an action badge beside their
+  /* the links without a connector get Figma's action badge beside their
      hotspot, laid out so no two badges overlap */
   const badges = useMemo(() => {
     const anchors: LinkAnchor[] = []
@@ -334,7 +337,7 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
               })}
               {anchors.map((a) => node(nodeOf(a.box), a.key))}
               {/* like the rest of the overlay, the badge never takes a click: one
-                  near it acts on the design beneath */}
+                  near it acts on the design beneath, as in Figma */}
               <g role="img" aria-label={label} data-proto-badge="">
                 <title>{label}</title>
                 <rect x={x} y={y} width={size} height={size} rx={5 / zoom} fill="currentColor" />
@@ -415,7 +418,7 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
 
   function toWorld(clientX: number, clientY: number) {
     const stage = document.querySelector('.stage')?.getBoundingClientRect()
-    const vp = useStore.getState().viewport
+    const vp = useCamera.getState().viewport
     return { x: (clientX - (stage?.left ?? 0) - vp.x) / vp.zoom, y: (clientY - (stage?.top ?? 0) - vp.y) / vp.zoom }
   }
 
@@ -441,7 +444,7 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
     if (!target) return
     const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
     const list = elementInteractions(live.html, selector)
-    if (!list) return useStore.getState().pushNotice(translate('panels.protoScriptElement'))
+    if (!list) return tellEditFailed(translate('panels.protoScriptElement'), { frameId: frame.id })
     const next: Interaction = {
       trigger: 'click',
       action: 'navigate',

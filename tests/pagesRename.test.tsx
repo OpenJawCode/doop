@@ -16,8 +16,10 @@ vi.mock('../src/lib/pageEdits', () => ({
 }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 
+const { onEditFailure } = await import('../src/lib/editFailures')
 const { useStore } = await import('../src/lib/store')
 const { PagesPanel } = await import('../src/components/PagesPanel')
+const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -96,9 +98,11 @@ describe('PagesPanel rename', () => {
     root = createRoot(container)
     act(() =>
       root.render(
-        <div data-slot="panel">
-          <PagesPanel canvasId="c1" />
-        </div>,
+        <TooltipProvider>
+          <div data-slot="panel">
+            <PagesPanel canvasId="c1" onFind={() => {}} />
+          </div>
+        </TooltipProvider>,
       ),
     )
   })
@@ -115,6 +119,24 @@ describe('PagesPanel rename', () => {
     expect(savePages).toHaveBeenCalledTimes(1)
     expect(savePages.mock.calls[0]?.[1].map((p) => p.name)).toEqual(['Breakdown', 'Purchasing'])
     expect(field()).toBeNull()
+  })
+
+  it('reports a save that fails after another canvas was opened, on its own canvas and without a notice', async () => {
+    const reported = vi.fn()
+    onEditFailure(reported)
+    let refuse = (_error: Error) => {}
+    savePages.mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)))
+    startRenaming('Adjust')
+    type('Breakdown')
+    await blur()
+    act(() => useStore.getState().setCanvas({ id: 'c2', name: 'Other', frames: [] } as unknown as Canvas))
+    refuse(new Error('no connection'))
+    await settle()
+    onEditFailure(null)
+    expect(reported).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ canvas_id: 'c1', reason: 'no connection', shown: false }),
+    )
+    expect(useStore.getState().notice).toBeNull()
   })
 
   it('closes without saving when the name is unchanged', async () => {

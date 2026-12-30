@@ -1,8 +1,9 @@
 /**
- * The parent's line to a frame's sandboxed document. FrameView registers
- * each iframe's window when its runtime reports ready; anything else on the
- * page (the element properties panel) reaches the live document through
- * these calls instead of holding an iframe ref of its own.
+ * The parent's line to a frame's sandboxed document. A frame's session
+ * (frameSession.ts) registers its iframe's window when the runtime there
+ * reports ready; anything else on the page (the element properties panel)
+ * reaches the live document through these calls instead of holding an iframe
+ * ref of its own.
  */
 import type { DropTarget, FlowPlacement } from './layers'
 import type { Interaction } from '../../shared/prototype'
@@ -45,7 +46,7 @@ export async function elementMoveTarget(
  *  mounted. */
 export function bodyPlacementOrigin(frameId: string): PlacementOrigin | Promise<PlacementOrigin> {
   /* nothing to ask, and no turn of the event loop spent, without a live frame */
-  if (!windows.has(frameId)) return FRAME_CORNER
+  if (!mounted.has(frameId)) return FRAME_CORNER
   return requestFrame(frameId, 'doop:placement-origin', {}).then((reply) => reply?.origin ?? FRAME_CORNER)
 }
 
@@ -127,6 +128,9 @@ export interface ElementInfo {
   visibility: string
   clipsContent: boolean
   backgroundColor: string
+  /** Computed CSS layers, in front-to-back order. */
+  backgroundImage?: string
+  backgroundLayers?: Record<string, string>
   image: {
     kind: 'img' | 'background'
     src: string
@@ -137,7 +141,7 @@ export interface ElementInfo {
   } | null
   /** top, right, bottom, left */
   borderWidths: [number | null, number | null, number | null, number | null]
-  /** style and colour of the first side that draws */
+  /** style and color of the first side that draws */
   borderStyle: string
   borderColor: string
   borderRadius: number | null
@@ -182,7 +186,7 @@ export function nudgeElements(frameId: string, selectors: string[], dx: number, 
 }
 
 export function settleFrames() {
-  return Promise.all([...windows.keys()].map((frameId) => requestFrame(frameId, 'doop:settle', {})))
+  return Promise.all([...mounted.keys()].map((frameId) => requestFrame(frameId, 'doop:settle', {})))
 }
 
 export async function editElementGeometry(
@@ -203,7 +207,31 @@ interface PendingAsk {
 
 const REPLY_TIMEOUT_MS = 2000
 
-const windows = new Map<string, Window>()
+export interface AskOptions {
+  timeout?: number
+  /** the turn a question is asked in (`FrameSession.turn`): it gets no answer once that is over */
+  turn?: AbortSignal
+  /** take the document the frame shows as it is, and no answer when that is out of date */
+  peek?: boolean
+}
+
+export type AskFrame = <K extends FrameRequestType>(
+  type: K,
+  payload: FrameRequests[K]['send'],
+  options?: AskOptions,
+) => Promise<FrameReply<K> | null>
+
+/** A mounted frame: its window, and who talks to the runtime in it (frameSession.ts). */
+interface MountedFrame {
+  win: Window
+  ask: AskFrame
+  show: () => Promise<boolean>
+}
+
+const mounted = new Map<string, MountedFrame>()
+/* the frames whose document animates (doop:animates): the only ones a zoom
+   holds. Heard whether or not the frame has registered yet. */
+const animating = new WeakSet<MessageEventSource>()
 /* ⌘Y outline mode, which a frame mounted later picks up when it registers */
 let outlines = false
 const changeListeners = new Map<string, Set<() => void>>()
@@ -216,7 +244,22 @@ interface FrameSubscription {
   handler: (message: FrameMessage) => void
 }
 const subscriptions = new Set<FrameSubscription>()
+/* the subscriptions by the window their `from()` gives, so a message reads
+   only its sender's: built again once one is added or dropped, and when a
+   window none gave posts (an iframe that has loaded since) */
+let routes: Map<MessageEventSource, FrameSubscription[]> | null = null
 let listening = false
+
+function subscribersOf(source: MessageEventSource): FrameSubscription[] {
+  if (!routes?.has(source)) {
+    routes = new Map()
+    for (const sub of subscriptions) {
+      const win = sub.from()
+      if (win) routes.set(win, [...(routes.get(win) ?? []), sub])
+    }
+  }
+  return routes.get(source) ?? []
+}
 
 /* The one window listener for every frame's runtime: a reply resolves the
    request it answers, and every message, replies too, reaches the
@@ -227,18 +270,20 @@ function listen() {
   window.addEventListener('message', (ev: MessageEvent) => {
     const message = frameMessage(ev.data)
     if (!message) return
-    if (message.type === 'doop:frame-updated' || message.type === 'doop:text-selection') {
+    if (message.type === 'doop:animates') {
+      if (ev.source) animating.add(ev.source)
+    } else if (message.type === 'doop:frame-updated' || message.type === 'doop:text-selection') {
       const listeners = message.type === 'doop:frame-updated' ? changeListeners : selectionListeners
-      for (const [frameId, win] of windows) {
-        if (ev.source === win) listeners.get(frameId)?.forEach((cb) => cb())
+      for (const [frameId, { win }] of mounted) {
+        if (ev.source === win) notify(listeners, frameId)
       }
     } else if ('reqId' in message && typeof message.reqId === 'number' && message.type !== 'doop:settle-result') {
       finishRequest(ev.source, message.type, message.reqId, message)
     }
+    if (!ev.source) return
     /* a subscription dropped by an earlier handler hears nothing more */
-    for (const sub of [...subscriptions]) {
-      const from = subscriptions.has(sub) ? sub.from() : null
-      if (from && ev.source === from) sub.handler(message)
+    for (const sub of subscribersOf(ev.source)) {
+      if (subscriptions.has(sub) && sub.from() === ev.source) sub.handler(message)
     }
   })
 }
@@ -265,8 +310,9 @@ export function finishFrameSettle(win: Window, reqId: number) {
 }
 
 /** Hear what the runtime in `from()`'s window posts: its events, and the
- *  replies to requests whoever sent them. `from` is read for each message,
- *  so an iframe that has not loaded yet is heard once it has. */
+ *  replies to requests whoever sent them. `from` is read again when a window
+ *  no subscription gave posts, so an iframe that has not loaded yet is heard
+ *  once it has. */
 export function onFrameMessage(
   from: () => Window | null | undefined,
   handler: (message: FrameMessage) => void,
@@ -274,8 +320,10 @@ export function onFrameMessage(
   listen()
   const sub: FrameSubscription = { from, handler }
   subscriptions.add(sub)
+  routes = null
   return () => {
     subscriptions.delete(sub)
+    routes = null
   }
 }
 
@@ -287,58 +335,58 @@ export function postToFrame(win: Window | null | undefined, message: EditorMessa
   else win.postMessage(message, '*')
 }
 
-export function registerFrameWindow(frameId: string, win: Window) {
-  windows.set(frameId, win)
+export function registerFrameWindow(
+  frameId: string,
+  win: Window,
+  session: Omit<MountedFrame, 'win'> = {
+    ask: (type, payload, options) => askFrameWindow(win, type, payload, options?.timeout),
+    show: () => Promise.resolve(false),
+  },
+) {
+  mounted.set(frameId, { win, ...session })
   if (outlines) postToFrame(win, { type: 'doop:outlines', on: true })
-  changeListeners.get(frameId)?.forEach((cb) => cb())
+  frameChanged(frameId)
 }
 
 export function unregisterFrameWindow(frameId: string, win: Window) {
-  if (windows.get(frameId) !== win) return
-  windows.delete(frameId)
-  shownDocuments.delete(frameId)
+  if (mounted.get(frameId)?.win !== win) return
+  mounted.delete(frameId)
+  heldWindows.delete(win)
 }
 
-/* The HTML each frame's runtime has acknowledged showing; absent while a
-   newer document is still on its way there. */
-const shownDocuments = new Map<string, string>()
-const documentListeners = new Map<string, Set<() => void>>()
-
-/** Record what the frame's runtime shows: the acknowledged HTML, or null
- *  once a newer document has been posted and not yet acknowledged. */
-export function noteFrameDocument(frameId: string, html: string | null) {
-  if (html === null) shownDocuments.delete(frameId)
-  else shownDocuments.set(frameId, html)
-  documentListeners.get(frameId)?.forEach((cb) => cb())
+/** Have the frame show the canvas's document: the store runs ahead of what a frame shows, and of a frame just made,
+ *  which first has to open. True once it does, false when it does not in time. */
+export async function showFrameDocument(frameId: string): Promise<boolean> {
+  if (!mounted.has(frameId)) await frameRegistered(frameId)
+  return mounted.get(frameId)?.show() ?? false
 }
 
-/** Resolve true once the frame's runtime shows `html`, false if it does not
- *  within the reply timeout. The store can run ahead of the frame's
- *  throttled render, and a hit test on the older document would name its
- *  elements, not the ones `html` has in those places. */
-export function frameShows(frameId: string, html: string): Promise<boolean> {
-  if (shownDocuments.get(frameId) === html) return Promise.resolve(true)
+/** Until the frame's runtime is there, or no answer from it could still come in time. */
+function frameRegistered(frameId: string): Promise<void> {
   return new Promise((resolve) => {
-    const set = documentListeners.get(frameId) ?? new Set()
-    documentListeners.set(frameId, set)
-    const done = (shown: boolean) => {
-      window.clearTimeout(timer)
-      set.delete(check)
-      if (set.size === 0 && documentListeners.get(frameId) === set) documentListeners.delete(frameId)
-      resolve(shown)
+    const done = () => {
+      window.clearTimeout(late)
+      off()
+      resolve()
     }
-    const check = () => {
-      if (shownDocuments.get(frameId) === html) done(true)
-    }
-    const timer = window.setTimeout(() => done(false), REPLY_TIMEOUT_MS)
-    set.add(check)
+    const late = window.setTimeout(done, REPLY_TIMEOUT_MS)
+    const off = onFrameChange(frameId, done)
   })
 }
 
-/** Re-read after the runtime registers, renders HTML, or loads font faces.
- *  Store updates can precede the frame's throttled render. */
+/** Re-read after the runtime registers, renders HTML, is edited or loads font
+ *  faces. Store updates can precede the frame's throttled render. */
 export function onFrameChange(frameId: string, cb: () => void): () => void {
   return subscribe(changeListeners, frameId, cb)
+}
+
+/** Tell those listening that the document in a frame is another now. */
+export function frameChanged(frameId: string) {
+  notify(changeListeners, frameId)
+}
+
+function notify(listeners: Map<string, Set<() => void>>, frameId: string) {
+  listeners.get(frameId)?.forEach((cb) => cb())
 }
 
 /** Re-read when the text selected inside an edited element changes: the
@@ -358,21 +406,20 @@ function subscribe(listeners: Map<string, Set<() => void>>, frameId: string, cb:
   }
 }
 
-/** Post `{ type, ...payload }` to the frame and resolve with its reply, or
- *  null when the frame is not registered or never answers. */
+/** Ask the frame's runtime and resolve with its reply: an answer about the
+ *  document the canvas has now (`FrameSession.ask`), or null when the frame
+ *  is not registered or gives none in time. */
 export function requestFrame<K extends FrameRequestType>(
   frameId: string,
   type: K,
   payload: FrameRequests[K]['send'],
-  timeoutMs = REPLY_TIMEOUT_MS,
+  options?: AskOptions,
 ): Promise<FrameReply<K> | null> {
-  const win = windows.get(frameId)
-  if (!win) return Promise.resolve(null)
-  return askFrameWindow(win, type, payload, timeoutMs)
+  return mounted.get(frameId)?.ask(type, payload, options) ?? Promise.resolve(null)
 }
 
-/** `requestFrame` to a window the caller holds itself (its own iframe, a
- *  prototype screen), registered or not: null when it never answers. Every
+/** Post `{ type, ...payload }` to a window the caller holds itself (its own
+ *  iframe, a prototype screen): null when it never answers. Every
  *  request is numbered here, so two callers asking one frame the same
  *  question never take each other's answers. */
 export function askFrameWindow<K extends FrameRequestType>(
@@ -412,8 +459,8 @@ export interface FrameSnapshot {
  *  one that could not be read, never as unmounted: its saved HTML would
  *  render without what the runtime shows. */
 export async function snapshotFrame(frameId: string): Promise<FrameSnapshot | null> {
-  if (!windows.has(frameId)) return null
-  const reply = await requestFrame(frameId, 'doop:snapshot', {}, SNAPSHOT_TIMEOUT_MS)
+  if (!mounted.has(frameId)) return null
+  const reply = await requestFrame(frameId, 'doop:snapshot', {}, { timeout: SNAPSHOT_TIMEOUT_MS })
   return { html: typeof reply?.html === 'string' ? reply.html : null }
 }
 
@@ -458,11 +505,16 @@ export interface PickedLayerEdit {
   geometry?: GeometryEdit
 }
 
-export type PanelEditPhase = 'read' | 'apply' | 'begin' | 'preview' | 'commit' | 'cancel'
+/** `inspectElement` for each of these layers, without the locked ones. */
+export async function inspectLayers(frameId: string, selectors: string[]): Promise<InspectedLayer[] | null> {
+  return (await requestFrame(frameId, 'doop:inspect-layers', { selectors }))?.layers ?? null
+}
+
+export type PanelEditPhase = 'apply' | 'begin' | 'preview' | 'commit' | 'cancel'
 
 export async function editPickedLayers(frameId: string, targets: PickedLayerEdit[], phase: PanelEditPhase) {
   const reply = await requestFrame(frameId, 'doop:design-selection', { targets, phase })
-  return Array.isArray(reply?.layers) ? (reply.layers as InspectedLayer[]) : undefined
+  return reply?.layers
 }
 
 /** Write inline styles onto the element. The runtime saves the edited
@@ -481,17 +533,15 @@ export async function styleElement(
 
 /** The frame's own fill, as Figma's frame Fill: the root element that paints
  *  the frame's background (`body`, or `html` when only the root is painted),
- *  its computed colour and the inline value the Fill field binds tokens on. */
+ *  its computed color and the inline value the Fill field binds tokens on. */
 export interface FrameFill {
   selector: 'body' | 'html'
   backgroundColor: string
   /** a single image fill, edited as an element's is */
   image: ElementInfo['image']
-  /** a gradient or layered image painted over the colour */
-  overlay: boolean
+  backgroundImage?: string
+  backgroundLayers?: Record<string, string>
   inline: Record<string, string>
-  /** the element's inline style uses the `background` shorthand */
-  shorthand: boolean
   locked: boolean
 }
 
@@ -565,9 +615,29 @@ export async function computedStyles(
   return reply && reply.values && typeof reply.values === 'object' ? reply.values : null
 }
 
-/** ⌘Y: draw every mounted frame (and any frame mounted later, through
- *  `outlinesOn`) as outlines. Nothing is saved. */
+/** ⌘Y: draw every mounted frame (and any frame mounted later) as outlines.
+ *  Nothing is saved. */
 export function setOutlines(on: boolean) {
   outlines = on
-  for (const win of windows.values()) postToFrame(win, { type: 'doop:outlines', on })
+  for (const { win } of mounted.values()) postToFrame(win, { type: 'doop:outlines', on })
+}
+
+/* the frames told to hold their animations while the canvas zooms (setFramesHeld) */
+const heldWindows = new Set<Window>()
+
+/** While the canvas zooms: hold the animations of every mounted frame that
+ *  animates (the frame runtime's hold.ts) still, or let them go on from where
+ *  they stopped. Called on every zoom step, so a frame mounted or animating
+ *  mid-zoom is held from the next one. Nothing is saved. */
+export function setFramesHeld(on: boolean) {
+  if (on) {
+    for (const { win } of mounted.values()) {
+      if (!animating.has(win) || heldWindows.has(win)) continue
+      heldWindows.add(win)
+      postToFrame(win, { type: 'doop:hold', on: true })
+    }
+    return
+  }
+  for (const win of heldWindows) postToFrame(win, { type: 'doop:hold', on: false })
+  heldWindows.clear()
 }

@@ -7,7 +7,7 @@
    false / no-ops and the app behaves exactly as before. */
 
 import { create } from 'zustand'
-import { navigate } from '../App'
+import { navigate } from '../lib/navigate'
 import { authClient } from './auth'
 import {
   type DesktopSignInProvider,
@@ -30,7 +30,7 @@ import { initAppMenu } from './appMenu'
 import { pressedKey } from './keys'
 import { type Chord, matchesChord } from './actions/chords'
 import { NEW_CANVAS_SHORTCUT } from './actions/registry'
-import { api } from './api'
+import { api, ApiError, call } from './api'
 import { posthog } from './posthog'
 
 export type CanvasTab = { id: string; name: string }
@@ -237,7 +237,7 @@ export async function openNewCanvas() {
   openCanvasTab(canvas.id, canvas.name)
 }
 
-/** ⌘N (Ctrl+N elsewhere), the usual new-document chord: the page that
+/** ⌘N (Ctrl+N elsewhere), as Figma's desktop app binds it: the page that
  *  claimed the key makes the canvas, else it is one of the account's own,
  *  which takes a signed-in account. A second press while the first canvas
  *  is still being made is dropped, so an impatient key makes one canvas. */
@@ -352,23 +352,23 @@ async function completeDesktopConnect(urls: readonly string[]) {
   /* a second "Open doop" during a slow exchange must not spend the
      single-use state twice and replace the success with an error */
   connectsInFlight.add(link.provider)
-  let response: Response
+  let landed: { to: string } | undefined
   try {
-    response = await fetch(`/api/integrations/${link.provider}/complete`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: link.query }),
+    landed = await call('POST /api/integrations/:provider/complete', {
+      provider: link.provider,
+      body: { query: link.query },
     })
   } catch (err) {
-    console.error(err)
-    connectsInFlight.delete(link.provider)
-    return
+    if (!(err instanceof ApiError)) {
+      console.error(err)
+      connectsInFlight.delete(link.provider)
+      return
+    }
   }
   forgetPendingConnect(link.provider)
-  const answer: unknown = response.ok ? await response.json().catch(() => null) : null
-  const to = safeRelativeTarget((answer as { to?: string } | null)?.to)
   location.assign(
-    to ?? `/integrations?${link.provider}Error=${encodeURIComponent('Could not finish connecting. Try again.')}`,
+    safeRelativeTarget(landed?.to) ??
+      `/integrations?${link.provider}Error=${encodeURIComponent('Could not finish connecting. Try again.')}`,
   )
 }
 
@@ -444,7 +444,7 @@ export function initDesktopShell() {
     })
     .catch(console.error)
   listenForDesktopLinks()
-  /* capture phase, so a field that stops its keys (the zoom input, a colour
+  /* capture phase, so a field that stops its keys (the zoom input, a color
      field) cannot swallow the tab, Settings and New canvas shortcuts; a frame
      relays them from inside too, text editing included
      (src/frame-runtime/keyRelay.ts) */

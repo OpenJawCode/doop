@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import { activeComponents, type WireComponentDef } from '../../shared/components'
 import type { WorkspaceSummary } from '../../shared/types'
-import { api, errorMessage, type CanvasLibrary, type ComponentLibrary, type LibraryChangeEntry } from '../lib/api'
+import type { CanvasLibrary, ComponentLibrary, LibraryChangeEntry } from '../../shared/api/components'
+import { api, errorMessage } from '../lib/api'
+import { trackComponentInteraction } from '../lib/componentEvents'
 import { LIBRARY_COMPONENT_DRAG_TYPE, libraryDragData, placeComponent } from '../lib/components'
 import { useT } from '../lib/i18n'
 import { dismissUpsell, libraryAttention, upsellVisible } from '../lib/library'
 import { rememberLibraryResume } from '../lib/libraryResume'
 import { posthog } from '../lib/posthog'
 import { useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 import { ComponentThumb } from './ComponentThumb'
 import { UpdateEverywhereButton } from './LibraryUpdateEverywhere'
 import { CreateWorkspaceModal, MoveCanvasModal, UpgradeModal } from './WorkspaceModals'
@@ -23,7 +26,7 @@ import { Pressable } from './ui/pressable'
  * The workspace library in the Components panel: what the workspace has
  * published for this canvas to use, the updates waiting to be pulled, the
  * canvas's own publish step, and, on a canvas that cannot have a library, the
- * card that says how to get one. Spec: .context/specs/workspace-component-library.md.
+ * card that says how to get one. See .context/reference/component-libraries.md.
  */
 
 function notice(text: string) {
@@ -45,6 +48,7 @@ function LibraryCard({
   const [busy, setBusy] = useState(false)
   const add = async () => {
     if (busy) return
+    trackComponentInteraction('insert_instance')
     setBusy(true)
     try {
       const def = await api.importComponent(canvasId, library.id, entry.id)
@@ -55,7 +59,7 @@ function LibraryCard({
       useStore.getState().setComponentLocal(def.id, def)
       await placeComponent(def)
     } catch (error) {
-      notice(errorMessage(error, t('components.importFailed')))
+      tellEditFailed(t('components.importFailed'), { error, canvasId })
     } finally {
       setBusy(false)
     }
@@ -85,7 +89,7 @@ function LibraryCard({
       >
         <ComponentThumb
           title={t('components.previewTitle', { name: entry.name })}
-          sheetKey={`${library.id}:${entry.id}:${entry.rev ?? 0}`}
+          sheetKey={`${canvasId}:${library.id}:${entry.id}:${entry.rev ?? 0}`}
           load={() => api.libraryPreview(canvasId, library.id, entry.id)}
         />
         <span className="flex min-w-0 items-center gap-1.5 text-body text-ink">
@@ -98,7 +102,7 @@ function LibraryCard({
   )
 }
 
-/** What waits on someone, said first and in the accent colour: changes this
+/** What waits on someone, said first and in the accent color: changes this
  *  library has not published (nobody else has them yet), and published updates
  *  this canvas has not taken. The tab wears a dot for the same two things.
  *  A library with everything published also says which canvases are still on an
@@ -126,17 +130,18 @@ export function LibraryNotices({
   if (!status || !canEdit || (!attention.unpublished && !attention.updates && !behind.length)) return null
   const updates = status.updates
   const pullAll = async () => {
+    trackComponentInteraction('pull_update')
     setBusy(true)
     try {
       for (const update of updates) await api.syncComponent(canvasId, update.id)
       notice(t('components.libraryUpdated', { count: updates.length }))
     } catch (error) {
-      notice(errorMessage(error, t('components.libraryUpdateFailed')))
+      tellEditFailed(t('components.libraryUpdateFailed'), { error, canvasId })
     } finally {
       setBusy(false)
     }
   }
-  const instances = updates.reduce((total, update) => total + update.instances, 0)
+  const instances = updates.reduce((total, update) => total + (update.instances ?? 0), 0)
   return (
     <>
       {attention.unpublished > 0 && (
@@ -216,6 +221,7 @@ export function PublishLibraryDialog({
         : t('components.libraryChangePublished')
 
   const publish = async () => {
+    trackComponentInteraction('publish_library')
     setBusy(true)
     setError(null)
     try {
@@ -228,6 +234,7 @@ export function PublishLibraryDialog({
     }
   }
   const stop = async () => {
+    trackComponentInteraction('unpublish_library')
     setBusy(true)
     try {
       await api.unpublishLibrary(canvasId)

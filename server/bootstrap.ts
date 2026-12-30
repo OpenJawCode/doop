@@ -1,0 +1,78 @@
+import { env } from './env.ts'
+import { resumeActorCleanups } from './canvas/actor/actorBackend.ts'
+import { initAuth, syncAdmins } from './accounts/auth.ts'
+import * as billing from './workspaces/billing.ts'
+import { reportMissingKey } from './workspaces/workspaceBilling.ts'
+import { initDb } from './db/index.ts'
+import * as persist from './db/persist.ts'
+import { seedBackgrounds } from './assets/backgrounds.ts'
+import { seed } from './canvas/seed.ts'
+import { serverTierInfo } from './models/agentModel.ts'
+import { serverImageGenEnabled } from './agents/imageGen.ts'
+import { featureFlags } from './accounts/featureFlags.ts'
+
+export async function bootstrap(): Promise<persist.Hydrated> {
+  /* boot: connect the DB, hydrate memory, import pre-DB store.json once */
+  await initDb()
+  await seedBackgrounds()
+  initAuth()
+  await syncAdmins() // ADMIN_EMAILS -> user.role, for accounts that already exist
+  if (env.DURABLE_ACTORS_CONTROL_PLANE_URL) await featureFlags.start() // canvas-actors: who gets an actor for the canvases they make
+  /* boot reads no canvas: each is read when something opens it (store.open), and leaves memory
+     again once idle */
+  let data = await persist.hydrate()
+  /* canvas-actors: deletions a restart cut short, retried until each actor confirms */
+  if (env.DURABLE_ACTORS_CONTROL_PLANE_URL)
+    resumeActorCleanups().catch((error: unknown) => console.error('[canvas actors] cleanup resume failed', error))
+  /* a first run: no canvas anywhere, so the pre-DB store.json is imported, or the welcome canvas made */
+  const firstRun = !(await persist.anyCanvas())
+  const imported = firstRun && (await persist.importLegacyJson()) !== null
+  if (imported) data = await persist.hydrate()
+  billing.reportBillingConfig()
+  await reportMissingKey()
+  /* before any canvas's tasks are read: what the last process left half done ends visibly */
+  await persist.settleInterruptedWork()
+  if (firstRun && !imported) seed()
+  /* Never-attempted queued cards get their first pickup after boot. Interrupted
+     claimed cards were failed above, so they are excluded until a human
+     explicitly retries them. */
+  const pending = [...(await persist.canvasesWithWaitingCards())]
+  pending.forEach((canvasId, i) => {
+    setTimeout(
+      () => {
+        import('./agents/resident.ts').then((r) => r.onFeedback(canvasId)).catch(() => {})
+      },
+      5_000 + i * 30_000,
+    )
+  })
+  if (pending.length) console.log(`[resident] ${pending.length} canvas(es) with new queued cards — starting after boot`)
+
+  return data
+}
+
+export function reportAgentConfig(): void {
+  /* The Doop Agent failing silently is the one "why is nothing happening?"
+     a self-hoster cannot debug from the UI — prompts and @mentions just
+     sit there. Say so at boot, not only when the first card is queued. */
+  const tier = serverTierInfo()
+  const tierNames: Record<string, string> = {
+    anthropic: 'Anthropic key',
+    azure: 'Azure OpenAI deployment',
+    mistral: 'Mistral key',
+  }
+  const tierHints: Record<string, string> = {
+    anthropic: 'set ANTHROPIC_API_KEY',
+    azure: 'set the AZURE_OPENAI_* vars',
+    mistral: 'set MISTRAL_API_KEY',
+  }
+  console.log(
+    tier.ready
+      ? `⟡ doop agent        on — free tier on this server’s ${tierNames[tier.provider] ?? tier.provider}, then each user’s own model account`
+      : `⟡ doop agent        no server key — runs only for users who connect their own model account (${tierHints[tier.provider] ?? 'set the provider key'} for a free tier; agents connected over MCP work regardless)`,
+  )
+  console.log(
+    serverImageGenEnabled()
+      ? '⟡ image generation  on — each user’s connected ChatGPT/OpenAI account, else this server’s OPENAI_API_KEY'
+      : '⟡ image generation  on for users with a connected ChatGPT/OpenAI account only (set OPENAI_API_KEY to cover everyone else)',
+  )
+}

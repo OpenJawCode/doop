@@ -5,15 +5,16 @@
    and geometry edits, or as a rewrite of the frame's HTML. */
 
 import type { Frame } from '../../../shared/types'
+import { BODY_PATH, elementPath } from '../../../shared/elementPath'
 import { canvasPages } from '../../../shared/pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { normalizeRotation } from '../../../shared/frameRotation'
-import { api } from '../api'
 import { t } from '../i18n'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../store'
+import { tellEditFailed } from '../tellEditFailed'
 import { currentPageCanvas } from '../pages'
 import { LAYER_TEXT_PROPERTIES } from '../richText'
-import { recordUpdates, trackSave } from '../history'
+import { commitFrameBatch } from '../frameMutations'
 import { isCanvasElement } from '../drawing'
 import {
   computedStyles,
@@ -27,7 +28,6 @@ import {
 import {
   ancestorsOf,
   buildLayerTree,
-  elementPath,
   findLayer,
   groupElements,
   isElementHidden,
@@ -112,23 +112,7 @@ function patchFrames(changes: { frame: Frame; patch: FramePatch }[]) {
     (Object.keys(patch) as (keyof FramePatch)[]).some((k) => frame[k] !== patch[k]),
   )
   if (!real.length) return
-  recordUpdates(
-    real.map(({ frame, patch }) => {
-      const before: FramePatch = {}
-      for (const k of Object.keys(patch) as (keyof FramePatch)[]) before[k] = frame[k] as never
-      return { frameId: frame.id, before, after: patch }
-    }),
-  )
-  const store = useStore.getState()
-  for (const { frame, patch } of real) store.patchFrameLocal(frame.id, patch)
-  trackSave(
-    Promise.all(
-      real.map(({ frame, patch }) =>
-        /* a straight frame keeps no rotation, which JSON would drop: send 0 */
-        api.updateFrame(frame.id, 'rotation' in patch ? { ...patch, rotation: patch.rotation ?? 0 } : patch),
-      ),
-    ).catch(console.error),
-  )
+  commitFrameBatch(real.map(({ frame, patch }) => ({ frameId: frame.id, before: frame, after: patch })))
 }
 
 const boxOf = (f: Frame): Box => ({ x: f.x, y: f.y, width: f.width, height: f.height })
@@ -294,12 +278,9 @@ export function groupSelection(kind: 'group' | 'frame'): boolean {
 function unchangedFrame(picked: Frame): Frame | null {
   const live = useStore.getState().canvas?.frames.find((f) => f.id === picked.id)
   if (live && live.html === picked.html && !live.locked) return live
-  notice(t('actions.frameChanged'))
+  tellEditFailed(t('actions.frameChanged'), { frameId: picked.id, canvasId: picked.canvasId })
   return null
 }
-
-/* the body's path, as the runtime's cssPath writes it */
-const BODY_PATH = 'body:nth-of-type(1)'
 
 /* Where the layer at `selector` sits: the row holding it (null for a root
    layer) and the rows beside it, itself included. Walked on the tree rather
@@ -492,7 +473,7 @@ async function groupPlaced(p: Picked, name: string, flex: boolean): Promise<bool
           }),
         })
   if (!grouped) {
-    notice(t('actions.groupFailed'))
+    tellEditFailed(t('actions.groupFailed'), { frameId: live.id })
     return true
   }
   saveFrameHtml(live, grouped.html)
@@ -546,12 +527,16 @@ async function freedPlacements(
 }
 
 async function groupKeepingLayout(p: Picked, name: string) {
-  if (await groupPlaced(p, name, false)) return
+  const placed = groupPlaced(p, name, false)
   /* a root layer's box is the body, which the tree does not list */
   const parent = placeOf(buildLayerTree(p.frame.html), p.selectors[0]!)?.parent
-  const style = await inheritedLayout(p.frame.id, parent?.selector ?? BODY_PATH)
+  /* asked along with that, not after it: an agent writing into the frame changes it again within
+     moments, and then there is no grouping */
+  const flow = inheritedLayout(p.frame.id, parent?.selector ?? BODY_PATH)
+  if (await placed) return
+  const style = await flow
   if (style === null) {
-    notice(t('actions.groupGridFailed'))
+    tellEditFailed(t('actions.groupGridFailed'), { frameId: p.frame.id, canvasId: p.frame.canvasId })
     return
   }
   /* the picked paths are positions: if the frame changed while its layout
@@ -560,7 +545,7 @@ async function groupKeepingLayout(p: Picked, name: string) {
   if (!live) return
   const grouped = groupElements(live.html, p.selectors, { name, style })
   if (!grouped) {
-    notice(t('actions.groupFailed'))
+    tellEditFailed(t('actions.groupFailed'), { frameId: live.id })
     return
   }
   saveFrameHtml(live, grouped.html)
@@ -583,7 +568,7 @@ export function ungroupSelection(): boolean {
 async function ungroupKeepingPlaces(p: Picked) {
   const placements = await freedPlacements(p.frame, p.selectors)
   if (!placements) {
-    notice(t('actions.ungroupFailed'))
+    tellEditFailed(t('actions.ungroupFailed'), { frameId: p.frame.id, canvasId: p.frame.canvasId })
     return
   }
   /* the layers were measured while the frame could change */
@@ -591,7 +576,7 @@ async function ungroupKeepingPlaces(p: Picked) {
   if (!live) return
   const freed = ungroupElements(live.html, p.selectors, placements)
   if (!freed) {
-    notice(t('actions.ungroupFailed'))
+    tellEditFailed(t('actions.ungroupFailed'), { frameId: p.frame.id, canvasId: p.frame.canvasId })
     return
   }
   saveFrameHtml(live, freed.html)
@@ -676,7 +661,7 @@ export async function addAutoLayout(): Promise<boolean> {
     childStyle: { [lead]: '0px', [trail]: '0px' },
   })
   if (!grouped) {
-    notice(t('actions.groupFailed'))
+    tellEditFailed(t('actions.groupFailed'), { frameId: live.id })
     return true
   }
   saveFrameHtml(live, grouped.html)
@@ -812,13 +797,13 @@ export function pasteProperties(): boolean {
   return true
 }
 
-/* ---- pick a colour from anywhere on screen ---- */
+/* ---- pick a color from anywhere on screen ---- */
 
 type EyeDropperCtor = new () => { open(): Promise<{ sRGBHex: string }> }
 
 export const canPickColor = () => typeof (window as { EyeDropper?: EyeDropperCtor }).EyeDropper === 'function'
 
-/** ⌃C: the eyedropper. The colour fills the picked layers (text layers take
+/** ⌃C: the eyedropper. The color fills the picked layers (text layers take
  *  it as their ink) and lands on the clipboard either way. */
 export async function pickColor(): Promise<void> {
   const Dropper = (window as { EyeDropper?: EyeDropperCtor }).EyeDropper
@@ -966,8 +951,5 @@ export function stepPage(dir: 1 | -1): boolean {
 export function saveFramesHtml(changes: { frame: Frame; html: string }[]) {
   const real = changes.filter(({ frame, html }) => !frame.locked && frame.html !== html)
   if (!real.length) return
-  recordUpdates(real.map(({ frame, html }) => ({ frameId: frame.id, before: { html: frame.html }, after: { html } })))
-  const store = useStore.getState()
-  for (const { frame, html } of real) store.patchFrameLocal(frame.id, { html })
-  trackSave(Promise.all(real.map(({ frame, html }) => api.updateFrame(frame.id, { html }))).catch(console.error))
+  commitFrameBatch(real.map(({ frame, html }) => ({ frameId: frame.id, before: frame, after: { html } })))
 }

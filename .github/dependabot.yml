@@ -20,6 +20,10 @@ updates:
       prefix: chore
       include: scope
     groups:
+      # The framework and addons peer-depend on the same Storybook major.
+      storybook-major:
+        patterns: ['storybook', '@storybook/*']
+        update-types: [major]
       minor-and-patch:
         update-types: [minor, patch]
     ignore:
@@ -80,6 +84,7 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - /
+      - /.github/actions/chrome
       - /.github/actions/setup
       - /.github/actions/setup-desktop
     schedule:

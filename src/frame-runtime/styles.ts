@@ -1,25 +1,24 @@
-import { bleedSheet } from './bleed'
-import { logicalNames } from './cssValues'
+import { postTextState, selectedTextRange } from './textSelection'
+import { designRect } from './bleed'
+import { patchStyle } from './inlineStyle'
 import { isLocked, styleTarget } from './dom'
-import { designRect, elementGeometry } from './geometry'
-import { dropPendingTextSave, postEdited } from './edit'
-import { protoSheet } from './proto'
-import { holdStill, releaseStill, stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
+import { elementGeometry } from './geometry'
+import { flushTextSave, inOpenText, postEdited, saveTextSoon } from './save'
+import { holdStill, releaseStill } from './sheets'
 import {
   clearTextRuns,
   isTextPatch,
   layerTextPatch,
-  postTextState,
   previewTextRange,
   restoreTextRuns,
-  selectedTextRange,
   styleTextRange,
   type TextRunChange,
   type TextRunEdit,
 } from './text'
 import { clearTimeout, setTimeout } from './timers'
 import type { StylePatch } from './types'
-import { paintShapes, takeVectorPaint, vectorShapes } from './vector'
+import { paintShapes, takeVectorPaint } from './vector'
+import { vectorShapes } from '../lib/vectorShapes'
 
 /* Inline styles the Design panel writes: a typed value or a slider lands at
    once and saves once it settles; a gesture (a drag, a scrub) previews in
@@ -51,9 +50,11 @@ export interface StyleEdit extends TextRunEdit {
   range?: boolean
 }
 
+const STYLE_SETTLE_MS = 250
 let styleTimer: number | null = null
 export let styleEdit: StyleEdit | null = null
 let panelSelection: string[] | null = null
+let previewOnly = false
 const panelEdits = new Map<unknown, StyleEdit>()
 
 function activeStyleEdits(): StyleEdit[] {
@@ -61,17 +62,23 @@ function activeStyleEdits(): StyleEdit[] {
 }
 
 /* a slider fires many of these a second: one save once it settles */
-function scheduleStyleSave(): void {
+function scheduleStyleSave(el: Element): void {
+  if (inOpenText(el)) return saveTextSoon(STYLE_SETTLE_MS)
   if (styleTimer) clearTimeout(styleTimer)
   styleTimer = setTimeout(() => {
     styleTimer = null
     postEdited()
-  }, 250)
+  }, STYLE_SETTLE_MS)
 }
 
-/** whether a style save is still waiting to go */
+/** whether a style change here is in no document sent yet: its save waits, or it is being dragged in the open text,
+ *  which stays as it is when a newer document is shown */
 export function styleSavePending(): boolean {
-  return styleTimer !== null
+  const inText = ({ selector }: StyleEdit) => {
+    const el = styleTarget(selector)
+    return !!el && inOpenText(el)
+  }
+  return styleTimer !== null || activeStyleEdits().some(inText)
 }
 
 /** a style save still waiting goes now: before an undo, or another action */
@@ -80,112 +87,6 @@ export function flushStyleSave(): void {
   clearTimeout(styleTimer)
   styleTimer = null
   postEdited()
-}
-
-/* the longhands a declaration sets: a rule may mark only one side of a
-   shorthand !important, and the CSSOM reports priority per longhand */
-function longhandsOf(name: string, value: string): string[] {
-  const probe = document.createElement('div').style
-  probe.setProperty(name, value)
-  const names: string[] = []
-  for (let i = 0; i < probe.length; i++) names.push(probe[i]!)
-  if (!names.length) names.push(name)
-  // A rule may name the same box side logically. Which logical side maps to
-  // a physical one depends on the writing mode, so every candidate counts:
-  // an !important the edit did not need is harmless, a missed one is not.
-  for (let n = names.length - 1; n >= 0; n--) {
-    for (const logical of logicalNames(names[n]!)) names.push(logical)
-  }
-  return names
-}
-
-function ruleOutranksInline(rules: CSSRuleList, el: Element, names: string[]): boolean {
-  for (const rule of rules) {
-    const styled = rule as CSSStyleRule
-    if (styled.selectorText && styled.style) {
-      // "all" is its own entry in the CSSOM, never expanded into longhands
-      let marked = styled.style.getPropertyPriority('all') === 'important'
-      for (let n = 0; n < names.length && !marked; n++)
-        marked = styled.style.getPropertyPriority(names[n]!) === 'important'
-      if (!marked) continue
-      try {
-        if (el.matches(styled.selectorText)) return true
-      } catch {
-        /* a selector this engine cannot match */
-      }
-      continue
-    }
-    const grouping = rule as CSSMediaRule & CSSImportRule
-    if (grouping.media && grouping.media.mediaText && !matchMedia(grouping.media.mediaText).matches) continue
-    let inner: CSSRuleList | null = null
-    try {
-      inner = grouping.styleSheet ? grouping.styleSheet.cssRules : grouping.cssRules
-    } catch {
-      /* cross-origin import */
-    }
-    if (inner && ruleOutranksInline(inner, el, names)) return true
-  }
-  return false
-}
-
-/* A design's own rule marked !important beats a plain inline declaration,
-   so an edit written the usual way would change nothing on screen. True
-   when a rule matching el declares any of the edit's longhands that way.
-   Sheets a design script adopted count like its <style> tags; our own (the
-   adopted ones by identity, the editing tag by its mark) never do, and a
-   cross-origin sheet cannot be read and is passed over. */
-function isRuntimeSheet(sheet: CSSStyleSheet): boolean {
-  const owner = sheet.ownerNode as Element | null
-  return (
-    sheet === vSheet ||
-    sheet === vOutlineSheet ||
-    sheet === vCursorSheet ||
-    sheet === bleedSheet ||
-    sheet === stillSheet ||
-    sheet === protoSheet ||
-    !!(owner && owner.hasAttribute && owner.hasAttribute('data-v-edit'))
-  )
-}
-
-function sheetOutranksInline(el: Element, name: string, value: string): boolean {
-  const names = longhandsOf(name, value)
-  const sheets = (Array.prototype.slice.call(document.styleSheets) as CSSStyleSheet[]).concat(
-    document.adoptedStyleSheets || [],
-  )
-  for (const sheet of sheets) {
-    if (sheet.disabled || isRuntimeSheet(sheet)) continue
-    if (sheet.media && sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches) continue
-    let rules: CSSRuleList | null = null
-    try {
-      rules = sheet.cssRules
-    } catch {
-      /* cross-origin */
-    }
-    if (rules && ruleOutranksInline(rules, el, names)) return true
-  }
-  return false
-}
-
-/* "context" is the element whose place in the document decides which rules
-   apply, when el itself is detached (a run in a copied fragment). */
-export function patchStyle(
-  el: Element & ElementCSSInlineStyle,
-  styles: StylePatch,
-  original?: CSSStyleDeclaration | null,
-  context?: Element,
-): void {
-  const style = el.style
-  for (const k in styles) {
-    if (!Object.prototype.hasOwnProperty.call(styles, k)) continue
-    if (styles[k] === null || styles[k] === '') style.removeProperty(k)
-    else {
-      const value = String(styles[k])
-      // Returning to a gesture's original value must also restore its priority.
-      let priority = original && styles[k] === original.getPropertyValue(k) ? original.getPropertyPriority(k) : ''
-      if (!priority && sheetOutranksInline(context || el, k, value)) priority = 'important'
-      style.setProperty(k, value, priority)
-    }
-  }
 }
 
 function previewStyle(edit: StyleEdit, el: HTMLElement, styles: StylePatch): void {
@@ -274,13 +175,14 @@ export function rebaseStyleEdits(): void {
   }
 }
 
-export function beginPanelEdit(selectors: string[]): void {
+export function beginPanelEdit(selectors: string[], preview = false): void {
   const editable = selectors.filter((selector) => {
     const el = styleTarget(selector)
     return el && !isLocked(el)
   })
   if (!editable.length || !beginStyleEdit(editable[editable.length - 1], [])) return
   panelSelection = selectors
+  previewOnly = preview
   for (const selector of editable.slice(0, -1)) {
     const el = styleTarget(selector)
     if (el) panelEdits.set(selector, newStyleEdit(selector, el))
@@ -293,6 +195,12 @@ export function panelEditFor(selectors: string[]): StyleEdit | null {
     : null
 }
 
+export function partPreview(selectors: string[]) {
+  if (!previewOnly || !panelEditFor(selectors)) return
+  const edits = activeStyleEdits()
+  if (selectors.every((selector, index) => edits[index]?.selector === selector)) return edits
+}
+
 export function beginStyleEdit(selector: unknown, followers: unknown): boolean {
   const el = styleTarget(selector)
   if (!el || isLocked(el)) return false
@@ -301,7 +209,7 @@ export function beginStyleEdit(selector: unknown, followers: unknown): boolean {
   // a save landing mid-gesture would carry the preview, which a cancel
   // then has nothing to replace.
   flushStyleSave()
-  if (dropPendingTextSave()) postEdited()
+  flushTextSave()
   styleEdit = newStyleEdit(selector, el)
   styleEdit.followers = gestureFollowers(el, followers)
   holdStill()
@@ -310,6 +218,10 @@ export function beginStyleEdit(selector: unknown, followers: unknown): boolean {
 
 export function endStyleEdit(selector: unknown, cancel: boolean): boolean {
   if (!styleEdit || styleEdit.selector !== selector) return false
+  // A linked preview must never fall through to a whole-document save,
+  // even when another gesture interrupts it.
+  cancel ||= previewOnly
+  previewOnly = false
   const edits = activeStyleEdits()
   // A picked SVG and its picked child can both paint the same shape.
   if (cancel) edits.reverse()
@@ -317,19 +229,19 @@ export function endStyleEdit(selector: unknown, cancel: boolean): boolean {
   panelEdits.clear()
   styleEdit = null
   try {
-    let changed = false
+    const changed: Element[] = []
     for (const edit of edits) {
-      if (finishStyleEdit(edit, styleTarget(edit.selector), cancel)) changed = true
+      const el = styleTarget(edit.selector)
+      if (el && finishStyleEdit(edit, el, cancel)) changed.push(el, ...edit.followers.map((follower) => follower.el))
     }
-    if (changed) postEdited(true)
+    if (changed.length) postEdited(true, changed.every(inOpenText))
     return true
   } finally {
     releaseStill()
   }
 }
 
-function finishStyleEdit(edit: StyleEdit, el: HTMLElement | null, cancel: boolean): boolean {
-  if (!el) return false
+function finishStyleEdit(edit: StyleEdit, el: HTMLElement, cancel: boolean): boolean {
   if (cancel) {
     restoreTextRuns(edit)
     edit.followers.forEach((follower) => {
@@ -411,7 +323,7 @@ function applyStyleNow(selector: unknown, styles: StylePatch, uniformText?: bool
     paintShapes(vector.shapes, vector.paint)
     styles = vector.rest
     if (!Object.keys(styles).length) {
-      if (!gesture) scheduleStyleSave()
+      if (!gesture) scheduleStyleSave(el)
       return true
     }
   }
@@ -434,12 +346,12 @@ function applyStyleNow(selector: unknown, styles: StylePatch, uniformText?: bool
       noteRuns(previewTextRange(el, styles))
     } else {
       styleTextRange(el, styles)
-      scheduleStyleSave()
+      scheduleStyleSave(el)
     }
     postTextState()
     return true
   }
-  if (textPatch) noteRuns(clearTextRuns(el, styles))
+  if (textPatch && !previewOnly) noteRuns(clearTextRuns(el, styles))
   else if (uniformText) noteRuns(clearTextRuns(el, layerTextPatch(styles)))
   if (gesture) {
     Object.assign(gesture.styles, styles)
@@ -449,6 +361,6 @@ function applyStyleNow(selector: unknown, styles: StylePatch, uniformText?: bool
   }
   patchStyle(el, styles)
   if (!el.getAttribute('style')) el.removeAttribute('style')
-  scheduleStyleSave()
+  scheduleStyleSave(el)
   return true
 }

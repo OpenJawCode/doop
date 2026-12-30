@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { AgentTask } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { api } from '../lib/api'
+import { api, noticeFailure } from '../lib/api'
 import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { cn } from '@/lib/utils'
@@ -44,11 +44,6 @@ const tabEnter =
 function reportLimit(err: unknown) {
   if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
   else console.error(err)
-}
-
-/** How far a job with countable steps has come, as a whole percent. */
-function jobPercent(task: AgentTask): number {
-  return task.progress ? Math.round((task.progress.done / task.progress.total) * 100) : 0
 }
 
 function duration(t: AgentTask): string {
@@ -293,7 +288,7 @@ function RecentTasks() {
   const tasks = useStore((s) => s.tasks)
   const [all, setAll] = useState(false)
   const strip = useRef<HTMLElement>(null)
-  /* unclaimed board cards have no agent yet, so they are not activity, except
+  /* unclaimed cards have no agent yet, so they are not activity, except
      repo import cards, which can wait a long while (for the person's own
      agent, or for their desktop to come online) and must show that they do */
   const claimed = useMemo(() => tasks.filter((t) => t.agentName || isWaitingRepoCard(t)), [tasks])
@@ -363,6 +358,10 @@ function taskTime(task: AgentTask): string {
   if (task.failedAt) return timeAgo(task.failedAt)
   if (task.endedAt) return timeAgo(task.endedAt)
   return duration(task)
+}
+
+function jobPercent(task: AgentTask): number {
+  return task.progress ? Math.round((task.progress.done / task.progress.total) * 100) : 0
 }
 
 /** One task: who, for whom, one time figure; then its mark and what it is doing.
@@ -442,7 +441,7 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
             title={t('panels.activityStopTitle')}
             onClick={(e) => {
               e.stopPropagation()
-              api.stopCard(canvasId, task.id).catch(console.error)
+              api.stopCard(canvasId, task.id).catch(noticeFailure(t('panels.activityStopFailed')))
             }}
           >
             {t('panels.activityStop')}

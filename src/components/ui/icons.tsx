@@ -72,6 +72,8 @@ import {
   File,
   FileText,
   Frame,
+  Grid2x2,
+  GripVertical,
   Globe,
   Hand,
   Image,
@@ -113,6 +115,7 @@ import {
   Share,
   Share2,
   SlidersHorizontal,
+  SlidersVertical,
   AlignHorizontalSpaceAround,
   AlignVerticalSpaceAround,
   GapHorizontal,
@@ -145,10 +148,14 @@ import {
   Ruler,
   Space,
   ZoomIn,
+  Compass,
+  AppWindow,
   Rocket,
   Mail,
   Star,
   Megaphone,
+  Maximize,
+  Minimize,
 } from 'lucide-react'
 
 type SvgProps = Omit<SVGProps<SVGSVGElement>, 'ref'>
@@ -309,6 +316,8 @@ export const PageIcon = icon(File)
 /** a PDF document, the Export modal's PDF destination */
 export const PdfIcon = icon(FileText)
 export const BoxIcon = icon(Square)
+export const Grid2x2Icon = icon(Grid2x2)
+export const GripVerticalIcon = icon(GripVertical)
 export const TextIcon = icon(Type)
 export const ImageIcon = icon(Image)
 export const VectorIcon = icon(PenTool)
@@ -352,6 +361,7 @@ export const MoonIcon = icon(Moon)
 export const FolderIcon = icon(Folder)
 export const BookOpenIcon = icon(BookOpen)
 export const SlidersIcon = icon(SlidersHorizontal)
+export const SlidersVerticalIcon = icon(SlidersVertical)
 /** How a prototype screen is scaled to the viewer (the player's scaling menu). */
 export const ScalingIcon = icon(Scaling)
 export const PointerIcon = icon(MousePointer2)
@@ -406,11 +416,15 @@ export const FlowStartIcon = icon(Flag)
 /** Close overlay: the boxed X of a prototype's close action. */
 export const CloseOverlayIcon = icon(SquareX)
 export const HotspotIcon = icon(SquareMousePointer)
+/** the player's full screen, and its way back */
+export const FullScreenIcon = icon(Maximize)
+export const ExitFullScreenIcon = icon(Minimize)
 /** review comments: the square bubble */
 export const MessageSquareIcon = icon(MessageSquare)
 /** draft a page: a page skeleton */
 export const LayoutTemplateIcon = icon(LayoutTemplate)
-/** image crop mode */
+export const CompassIcon = icon(Compass)
+export const AppWindowIcon = icon(AppWindow)
 
 /* the plan and upgrade surfaces */
 export const RocketIcon = icon(Rocket)
