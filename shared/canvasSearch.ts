@@ -93,7 +93,9 @@ function encodedChar(ch: string, matchCase: boolean): string {
   const codes = [...new Set(variants.map((variant) => variant.codePointAt(0)!))]
   const forms = codes.flatMap((code) => {
     const hex = code.toString(16)
-    const hexes = hex === hex.toUpperCase() ? [hex] : [hex, hex.toUpperCase()]
+    /* under the `i` flag the two spellings are the same branch, and duplicates backtrack
+       exponentially on a repeated letter that fails at the end */
+    const hexes = matchCase && hex !== hex.toUpperCase() ? [hex, hex.toUpperCase()] : [hex]
     return [`&#0*${code};?`, ...hexes.map((part) => `&#[xX]0*${part};?`)]
   })
   return `(?:${[escapePattern(ch), ...forms].join('|')})`
