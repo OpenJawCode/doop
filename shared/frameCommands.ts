@@ -231,13 +231,16 @@ function editUseTag(
   replace: string,
   components: readonly ComponentDef[],
 ): FrameEdit | undefined {
-  const findSpans = useTagSpans(find)
-  const span = findSpans.find((candidate) => candidate.start === 0 && candidate.end === find.length)
-  if (!span) return undefined
-  const findAttrs = useAttrs(find.slice(0, span.openEnd))
-  const findInner = find.slice(span.openEnd, span.closeStart)
+  const first = [...htmlTokens(find)][0]
+  if (!first || first.kind !== 'tag' || first.closing || first.name !== 'doop-use' || first.start !== 0)
+    return undefined
+  const openEnd = first.end
+  const whole = useTagSpans(find).find((candidate) => candidate.start === 0 && candidate.end === find.length)
+  if (!whole && find.length !== openEnd) return undefined
+  const findAttrs = useAttrs(find.slice(0, openEnd))
+  const findInner = whole ? find.slice(openEnd, whole.closeStart) : ''
   const matches = useTagSpans(form).filter((candidate) => {
-    const candidateInner = form.slice(candidate.openEnd, candidate.closeStart)
+    const candidateInner = whole ? form.slice(candidate.openEnd, candidate.closeStart) : ''
     return sameUse(
       findAttrs,
       useAttrs(form.slice(candidate.start, candidate.openEnd)),
@@ -249,7 +252,9 @@ function editUseTag(
   if (!matches.length) return undefined
   if (matches.length > 1) return { problem: 'ambiguous', count: matches.length }
   const at = matches[0]!
-  const html = form.slice(0, at.start) + replace + form.slice(at.end)
+  const html = whole
+    ? form.slice(0, at.start) + replace + form.slice(at.end)
+    : form.slice(0, at.start) + replace + form.slice(at.openEnd)
   const lost = fromComposed && sourceOf(html, components) === sourceOf(form, components)
   return lost && find !== replace ? { problem: 'supplied' } : { html }
 }

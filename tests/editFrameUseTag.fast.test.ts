@@ -34,6 +34,19 @@ it('finds a <doop-use> whose default prop was left out of the rewritten markup',
   expect(result).toEqual({ ok: true, html: replacement })
 })
 
+it('finds an opening <doop-use> tag quoted without its closing tag', () => {
+  const result = matchFrameEdit(
+    forms('<doop-use component="Button" id="abc123" label="Pair"></doop-use>'),
+    '<doop-use tone="solid" label="Pair" component="Button">',
+    '<doop-use tone="ghost" label="Paired" component="Button">',
+    [button],
+  )
+  expect(result).toEqual({
+    ok: true,
+    html: '<doop-use tone="ghost" label="Paired" component="Button"></doop-use>',
+  })
+})
+
 it('does not match a <doop-use> with another prop value or an extra non-default prop', () => {
   const wrongValue = matchFrameEdit(
     forms('<doop-use component="Button" id="abc123" label="Pair" tone="ghost"></doop-use>'),

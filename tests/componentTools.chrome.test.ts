@@ -338,8 +338,8 @@ describe('an agent working with components', () => {
     expect(read.data.html).not.toContain(written)
     const edit = await call('edit_frame_html', {
       frame_id: frameId,
-      old_str: written,
-      new_str: '<doop-use tone="ghost" label="Paired" component="Button"></doop-use>',
+      old_str: '<doop-use tone="solid" label="Pair" component="Button">',
+      new_str: '<doop-use tone="ghost" label="Paired" component="Button">',
     })
     expect(edit.isError).toBe(false)
     const html = store.getFrame(frameId)!.html
