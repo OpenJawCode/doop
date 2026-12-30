@@ -937,6 +937,15 @@ describe('an agent working with components', () => {
     expect(findComponent(canvas.id, 'Button')!.rawCss).toContain('padding: 12px 20px')
     expect(renderedHtml(frameId)).toContain('padding: 12px 20px')
 
+    const dollars = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      css_find: 'padding: 12px 20px',
+      css_replace: 'padding: 12px 20px; --price: "$& $$"',
+    })
+    expect(dollars.isError).toBe(false)
+    expect(findComponent(canvas.id, 'Button')!.rawCss).toContain('--price: "$& $$"')
+
     const missing = await call('update_component', {
       canvas_id: canvas.id,
       component: 'Button',

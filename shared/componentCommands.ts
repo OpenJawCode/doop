@@ -933,7 +933,7 @@ function nextCss(def: ComponentDef, input: UpdateInput): string | undefined {
         'css_find text is not in the CSS — read it with get_component (get_component returns the stylesheet as stored)',
       )
     if (count > 1) fail(`css_find text occurs ${count} times — include more context so it matches once`)
-    const css = def.rawCss.replace(input.cssFind, input.cssReplace ?? '')
+    const css = def.rawCss.replace(input.cssFind, () => input.cssReplace ?? '')
     if (newInlineData(css, def.rawCss).length) fail('A replacement cannot add base64 data. Use an asset URL.')
     return css
   }
