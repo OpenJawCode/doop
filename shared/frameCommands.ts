@@ -204,15 +204,14 @@ function withUseId(markup: string, value: string): string {
 /** The instance's canonical `<doop-use>`: the engine's own read of the tag, with props at their
  *  default left out, so two tags for the same instance compare equal. */
 function canonicalUse(
-  markup: string,
+  el: Element,
   id: string,
   components: readonly ComponentDef[],
 ): { component: string; markup: string } | undefined {
   const ctx = contextOfDefs(() => components)
-  const el = useElement(markup)
-  const ref = el ? attrOf(el, 'component') : undefined
+  const ref = attrOf(el, 'component')
   const def = ref ? ctx.find(ref) : undefined
-  if (!el || !def) return undefined
+  if (!def) return undefined
   setAttr(el, 'id', id)
   const state = stateFromUseAttrs(el, def, ctx)
   if (ctx.issues.length) return undefined
@@ -237,8 +236,8 @@ function sameUseTag(find: string, candidate: string, components: readonly Compon
   const candidateId = useId(candidateEl)
   if (oldId !== undefined && oldId !== candidateId) return false
   const id = [oldId, candidateId].find((value) => value !== undefined && isElementId(value)) ?? 'aaaaaa'
-  const old = canonicalUse(find, id, components)
-  const next = canonicalUse(candidate, id, components)
+  const old = canonicalUse(oldEl, id, components)
+  const next = canonicalUse(candidateEl, id, components)
   return !!old && !!next && old.component === next.component && old.markup === next.markup
 }
 
