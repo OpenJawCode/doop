@@ -67,15 +67,16 @@ function jsonStrings(value: unknown, path: string[] = []): [string, string][] {
   return []
 }
 
-/** The field a decoded value lives under. Wrappers — `parts`, a part key and its
- *  `attrs` record, a `data-doop-*` holder — are not part of its name, and dropping
- *  segments by shape would erase real props (`status`, `avatar`). */
-function readablePath(path: string): string {
+/** The field a decoded value lives under. In an override, wrappers — `parts`, a part key
+ *  and its `attrs` record, a `data-doop-*` holder — are not part of its name. A prop's
+ *  own name is kept whole, including `parts` and `attrs`. */
+function readablePath(path: string, kind: MatchKind): string {
+  if (kind === 'instance_prop') return path
   const segments = path.split('.').filter(Boolean)
   const kept: string[] = []
   for (const [i, segment] of segments.entries()) {
-    if (segment === 'parts') continue
-    if (segment === 'attrs') kept.pop()
+    if (segment === 'parts' && segments.length > 1) continue
+    if (segment === 'attrs' && kept.length > 0) kept.pop()
     else if (segment.startsWith(DOOP_PREFIX)) return segments.slice(i + 1).join('.') || kept.join('.')
     else kept.push(segment)
   }
@@ -86,6 +87,8 @@ const ESCAPABLE = /[&<>"']/
 const UNPLAIN = /[^\x20-\x7e]/
 /* Whitespace and every entity spelling of a space, as a gap between two words */
 const WORD_GAP = '(?:\\s|&nbsp;|&#0*160;|&#[xX]0*a0;|&#0*32;|&#[xX]0*20;|\\\\u00[aA]0)+'
+/* a character reference means the raw text may differ from the text the parser reads */
+const CHARACTER_REF = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;)/
 
 /**
  * Whether the raw source could hold `query`: an absent word across 300 frames is
@@ -96,6 +99,7 @@ const WORD_GAP = '(?:\\s|&nbsp;|&#0*160;|&#[xX]0*a0;|&#0*32;|&#[xX]0*20;|\\\\u00
 function rawMayHold(html: string, query: string, matchCase: boolean): boolean {
   if (ESCAPABLE.test(query) || UNPLAIN.test(query)) return true
   if (query !== query.trim()) return true
+  if (CHARACTER_REF.test(html)) return true
   const pattern = new RegExp(
     query.split(/ +/).filter(Boolean).map(escapePattern).join(WORD_GAP),
     matchCase ? 'u' : 'iu',
@@ -118,7 +122,12 @@ function parentId(node: Tree.Node): string | undefined {
 export function searchHtml(
   html: string,
   query: string,
-  options: { matchCase?: boolean; limit?: number; skip?: (el: Element) => boolean; deadline?: number } = {},
+  options: {
+    matchCase?: boolean
+    limit?: number
+    skip?: (el: Element) => boolean
+    deadline?: number
+  } = {},
 ): { matches: CanvasMatch[]; count: number; complete: boolean } {
   const matchCase = options.matchCase === true
   const limit = options.limit ?? Infinity
@@ -159,7 +168,7 @@ export function searchHtml(
         if (!decoded || typeof decoded !== 'object') continue
         for (const [path, value] of jsonStrings(decoded))
           for (const at of offsetsIn(value, query, matchCase))
-            push({ kind, element: idOf(el), field: readablePath(path) }, value, at)
+            push({ kind, element: idOf(el), field: readablePath(path, kind) }, value, at)
       }
     } else if ('value' in node && typeof node.value === 'string') {
       for (const at of offsetsIn(node.value, query, matchCase))

@@ -99,7 +99,10 @@ type ToolResponse = { content: { type: string; text?: string }[]; isError?: bool
 type SearchData = CanvasSearchResult & { note?: string }
 
 async function callJson(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const response = (await client.callTool({ name, arguments: { agent_name: 'Tester', ...args } })) as ToolResponse
+  const response = (await client.callTool({
+    name,
+    arguments: { agent_name: 'Tester', ...args },
+  })) as ToolResponse
   await propagation.whenIdle()
   expect(response.isError).toBeFalsy()
   const first = response.content.find((block) => block.type === 'text')?.text ?? ''
@@ -107,7 +110,10 @@ async function callJson(name: string, args: Record<string, unknown>): Promise<Re
 }
 
 async function search(canvasId: string, args: Record<string, unknown>): Promise<SearchData> {
-  return (await callJson('search_canvas', { canvas_id: canvasId, ...args })) as unknown as SearchData
+  return (await callJson('search_canvas', {
+    canvas_id: canvasId,
+    ...args,
+  })) as unknown as SearchData
 }
 
 const PAGE = (body: string) => `<!doctype html><html><head></head><body>${body}</body></html>`
@@ -119,9 +125,22 @@ const component = (c: Canvas, name: string, html: string, props: unknown[] = [])
 const ADA = PAGE('<p>Ada</p>')
 const base = { pageId: 'p', x: 0, y: 0, width: 1, height: 1 }
 const bareFrame = (id: string, html = ADA) => ({ ...base, id, name: id, html })
-const bareComponent = (id: string) => ({ id, name: id, status: 'active', template: ADA, props: [], mainFrameId: null })
+const bareComponent = (id: string) => ({
+  id,
+  name: id,
+  status: 'active',
+  template: ADA,
+  props: [],
+  mainFrameId: null,
+})
 const bareCanvas = (frames: unknown[], components: unknown[]) =>
-  ({ id: 'c1', name: 'Big', pages: [{ id: 'p', name: 'Page 1' }], frames, components }) as unknown as Canvas
+  ({
+    id: 'c1',
+    name: 'Big',
+    pages: [{ id: 'p', name: 'Page 1' }],
+    frames,
+    components,
+  }) as unknown as Canvas
 
 beforeEach(async () => {
   for (const old of [...store.canvases.values()]) store.canvases.delete(old.id)
@@ -159,7 +178,10 @@ describe('search_canvas', () => {
     const use = `<doop-use component="${id}" data-doop-overrides='{"parts":{"name":{"value":"Ada Lovelace"}}}'></doop-use>`
     await frame(c, 'Team', PAGE(use))
     const override = (await search(c.id, { query: 'Ada Lovelace' })).matches.find((match) => match.kind === 'override')
-    expect(override).toMatchObject({ field: expect.stringContaining('name'), element: expect.anything() })
+    expect(override).toMatchObject({
+      field: expect.stringContaining('name'),
+      element: expect.anything(),
+    })
   })
 
   it('matches case only when asked, and counts every match even past the limit', async () => {
@@ -180,7 +202,10 @@ describe('search_canvas', () => {
 
   it('names the page it only searched when a page_id narrows it', async () => {
     await callJson('create_canvas_page', { canvas_id: c.id, name: 'Second' })
-    const pages = (await callJson('get_canvas', { canvas_id: c.id })).pages as { id: string; name: string }[]
+    const pages = (await callJson('get_canvas', { canvas_id: c.id })).pages as {
+      id: string
+      name: string
+    }[]
     expect(pages).toHaveLength(2)
     const second = pages[1]!
     await frame(c, 'One', PAGE('<p>Ada here</p>'))
@@ -221,7 +246,10 @@ describe('the review findings on #809', () => {
     const hosted = store.getFrame(mainFrameId!)!
     const body = '<p>Ada elsewhere</p></body>'
     await callJson('edit_frame_html', { frame_id: hosted.id, old_str: '</body>', new_str: body })
-    expect(await search(c.id, { query: 'Ada' })).toMatchObject({ total: 1, matches: [{ frame_id: hosted.id }] })
+    expect(await search(c.id, { query: 'Ada' })).toMatchObject({
+      total: 1,
+      matches: [{ frame_id: hosted.id }],
+    })
     /* and the main's own text is reported once, as the template */
     const templates = (await search(c.id, { query: 'New' })).matches.filter((m) => m.kind === 'component_default')
     expect(templates).toHaveLength(1)
@@ -272,7 +300,12 @@ describe('the review findings on #809', () => {
     const spy = vi.spyOn(Date, 'now').mockImplementation(() => (calls++ < 2 ? 0 : SEARCH_BUDGET_MS + 1))
     try {
       const found = searchCanvas(canvas, { query: 'Ada' })
-      expect(found).toMatchObject({ complete: false, skipped: 2, searched: { frames: 1 }, total: 1 })
+      expect(found).toMatchObject({
+        complete: false,
+        skipped: 2,
+        searched: { frames: 1 },
+        total: 1,
+      })
     } finally {
       spy.mockRestore()
     }
@@ -290,6 +323,21 @@ describe('the review findings on #809', () => {
     const html = '<label>Note</label><textarea placeholder="Add a note">Draft copy</textarea>'
     expect(searchHtml(html, 'Add a note').matches).toMatchObject([{ field: 'placeholder' }])
     expect(searchHtml(html, 'Draft copy').matches).toMatchObject([{ kind: 'text' }])
+  })
+
+  it('finds text written with character references', () => {
+    expect(searchHtml('<body><p>&#65;da Lovelace</p></body>', 'Ada Lovelace').count).toBe(1)
+    expect(searchHtml('<body><p>&#x41;da</p></body>', 'Ada').count).toBe(1)
+    expect(searchHtml('<body><p>Ada&colon; Lovelace</p></body>', 'Ada: Lovelace').count).toBe(1)
+  })
+
+  it('keeps props named parts or attrs', () => {
+    expect(searchHtml(`<div data-doop-props='{"attrs":"Away"}'></div>`, 'Away').matches).toMatchObject([
+      { kind: 'instance_prop', field: 'attrs' },
+    ])
+    expect(searchHtml(`<div data-doop-props='{"parts":"Header"}'></div>`, 'Header').matches).toMatchObject([
+      { kind: 'instance_prop', field: 'parts' },
+    ])
   })
 
   it('searches a frame with far more children than an argument list allows', () => {
