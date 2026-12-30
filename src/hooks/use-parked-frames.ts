@@ -107,6 +107,9 @@ export function useParkedFrames(
     let byId = new Map<string, Frame>()
     let homes = new Map<string, HTMLElement>()
     let indexed: readonly Frame[] | undefined
+    /* frames near the stage when parking is unavailable, to report a frame
+       revealed by a drag or resize so its density refreshes */
+    const near = new Set<string>()
     /* place one frame, saying whether what is on screen changed */
     const placeFrame = (home: HTMLElement, frame: Frame, vp: Camera, framesChanged: boolean): boolean => {
       const away = parked.get(home)
@@ -114,8 +117,16 @@ export function useParkedFrames(
       if (!iframe) return false
       const first = framesChanged && FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY && !placed.has(iframe)
       if (first) placed.add(iframe)
-      if (!CAN_PARK && !first) return false
       const bleed = iframeBleed(iframe)
+      if (!CAN_PARK && !first) {
+        if (farOffscreen(frame, vp, size, bleed) || farOffscreen(frame, vp, size, bleed, 0)) {
+          near.delete(frame.id)
+          return false
+        }
+        if (near.has(frame.id)) return false
+        near.add(frame.id)
+        return true
+      }
       const far = farOffscreen(frame, vp, size, bleed)
       if (far || farOffscreen(frame, vp, size, bleed, 0)) {
         if (!CAN_PARK) return false
