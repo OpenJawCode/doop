@@ -328,6 +328,7 @@ describe('the review findings on #809', () => {
   it('finds text written with character references', () => {
     expect(searchHtml('<body><p>&#65;da Lovelace</p></body>', 'Ada Lovelace').count).toBe(1)
     expect(searchHtml('<body><p>&#x41;da</p></body>', 'Ada').count).toBe(1)
+    expect(searchHtml('<body><p>&#x41;da</p></body>', 'ada').count).toBe(1)
     expect(searchHtml('<body><p>Ada&colon; Lovelace</p></body>', 'Ada: Lovelace').count).toBe(1)
   })
 

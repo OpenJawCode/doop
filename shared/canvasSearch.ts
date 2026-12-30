@@ -87,8 +87,21 @@ const ESCAPABLE = /[&<>"']/
 const UNPLAIN = /[^\x20-\x7e]/
 /* Whitespace and every entity spelling of a space, as a gap between two words */
 const WORD_GAP = '(?:\\s|&nbsp;|&#0*160;|&#[xX]0*a0;|&#0*32;|&#[xX]0*20;|\\\\u00[aA]0)+'
-/* a character reference means the raw text may differ from the text the parser reads */
-const CHARACTER_REF = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;)/
+/* Letters and digits encoded as numeric references still read as the word searched for. */
+function encodedChar(ch: string, matchCase: boolean): string {
+  const variants = matchCase ? [ch] : [...new Set([ch, ch.toLowerCase(), ch.toUpperCase()])]
+  const codes = [...new Set(variants.map((variant) => variant.codePointAt(0)!))]
+  const forms = codes.flatMap((code) => {
+    const hex = code.toString(16)
+    const hexes = hex === hex.toUpperCase() ? [hex] : [hex, hex.toUpperCase()]
+    return [`&#0*${code};?`, ...hexes.map((part) => `&#[xX]0*${part};?`)]
+  })
+  return `(?:${[escapePattern(ch), ...forms].join('|')})`
+}
+
+function encodedWord(word: string, matchCase: boolean): string {
+  return [...word].map((ch) => encodedChar(ch, matchCase)).join('')
+}
 
 /**
  * Whether the raw source could hold `query`: an absent word across 300 frames is
@@ -99,9 +112,14 @@ const CHARACTER_REF = /&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;)/
 function rawMayHold(html: string, query: string, matchCase: boolean): boolean {
   if (ESCAPABLE.test(query) || UNPLAIN.test(query)) return true
   if (query !== query.trim()) return true
-  if (CHARACTER_REF.test(html)) return true
+  /* a named reference can stand for punctuation; numeric forms are handled per character below */
+  if (/[^A-Za-z0-9 ]/.test(query)) return true
   const pattern = new RegExp(
-    query.split(/ +/).filter(Boolean).map(escapePattern).join(WORD_GAP),
+    query
+      .split(/ +/)
+      .filter(Boolean)
+      .map((word) => encodedWord(word, matchCase))
+      .join(WORD_GAP),
     matchCase ? 'u' : 'iu',
   )
   return pattern.test(html)
