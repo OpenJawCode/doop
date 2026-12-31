@@ -94,7 +94,7 @@ export function useCameraPaint(ref: RefObject<HTMLDivElement | null>, canvasId: 
           el.style.inset = `calc(1px / ${px})`
         }
         for (const el of world.querySelectorAll<HTMLElement>(
-          '[data-zoom-chrome], [data-frame-comments], [data-print-trim], [data-print-safe], [data-frame-landing-outline], [data-drawing-drop-target], [data-frame-fallback]',
+          '[data-zoom-chrome], [data-frame-comments], [data-print-trim], [data-print-safe], [data-frame-landing-outline], [data-drawing-drop-target], [data-frame-fallback], [data-path-editor]',
         )) {
           el.style.setProperty('--zoom', zoom)
         }
@@ -106,7 +106,9 @@ export function useCameraPaint(ref: RefObject<HTMLDivElement | null>, canvasId: 
         appliedZoom = vp.zoom
       }
       const showGrid = useStore.getState().viewOptions.pixelGrid && pixelGridOpacity(vp.zoom) > 0
-      if (showGrid && vp.zoom !== appliedGridZoom) {
+      if (!showGrid) {
+        appliedGridZoom = Number.NaN
+      } else if (vp.zoom !== appliedGridZoom) {
         const grid = pixelGridImage(vp.zoom)
         for (const el of world.querySelectorAll<HTMLElement>('[data-pixel-grid="frame"]')) {
           el.style.backgroundImage = grid
